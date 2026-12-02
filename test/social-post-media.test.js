@@ -23,15 +23,17 @@ function clip(url) {
 
 afterEach(() => jest.restoreAllMocks());
 
-test('resolves a Threads share and chooses its video even when a photo comes first', async () => {
+test('resolves a Threads share and keeps the original album in order', async () => {
     const fetcher = jest.spyOn(globalThis, 'fetch')
         .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: '/@author/post/target' } }))
         .mockResolvedValueOnce(page({
             reply: { code: 'reply', ...clip(other) },
             post: { code: 'target', media_type: 8, carousel_media: [image(photo), clip(video)] },
         }));
-    await expect(readPrimaryMedia({ url: 'https://www.threads.com/share/short', extractor: 'threads' }))
-        .resolves.toEqual({ kind: 'video', url: video });
+    await expect(readPrimaryMedia({ url: 'https://www.threads.com/share/GojqrMvE_', extractor: 'threads' }))
+        .resolves.toEqual({
+            kind: 'album', items: [{ image: photo }, expect.objectContaining({ video: true, url: video })],
+        });
     expect(fetcher).toHaveBeenCalledTimes(2);
 });
 
@@ -93,6 +95,58 @@ test('does not substitute the video thumbnail if the post says it has a video an
     }));
     await expect(readPrimaryMedia({ url: 'https://www.threads.com/@author/post/target', extractor: 'threads' }))
         .resolves.toMatchObject({ kind: 'video' });
+});
+
+test('matches a Facebook pfbid permalink to the numeric story and downloads its crawler photo', async () => {
+    const permalink = 'https://www.facebook.com/author/posts/pfbidExample/';
+    const url = 'https://lookaside.fbsbx.com/lookaside/crawler/media/?media_id=456';
+    const fetcher = jest.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(page({
+            unrelated: { post_id: '999', permalink_url: 'https://example.com/author/posts/pfbidExample/', attachments: [{ media: { __typename: 'Photo', image: { uri: photo } } }] },
+            story: {
+                post_id: '123', permalink_url: permalink,
+                attachments: [{ styles: { attachment: { media: { __typename: 'Photo', photo_image: { uri: url } } } } }],
+            },
+        }))
+        .mockResolvedValueOnce(new Response(Buffer.from([255, 216, 255, 1])));
+    const result = await readPrimaryMedia({ url: permalink, extractor: 'facebook.*' });
+    expect(result).toEqual({ kind: 'images', urls: [url] });
+    const directory = await mkdtemp(join(tmpdir(), 'test-social-lookaside-'));
+    try {
+        await expect(downloadPostImages(result.urls, directory)).resolves.toEqual([expect.objectContaining({ contentType: 'image/jpeg' })]);
+        expect(fetcher).toHaveBeenLastCalledWith(url, expect.objectContaining({
+            headers: expect.objectContaining({ 'user-agent': expect.any(String) }),
+        }));
+    } finally {
+        await rm(directory, { recursive: true, force: true });
+    }
+});
+
+test('reads the requested Facebook group post and keeps its video and photo', async () => {
+    jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(page({
+        story: { post_id: '123', attachments: [
+            { media: { __typename: 'Video', browser_native_sd_url: video } },
+            { media: { __typename: 'Photo', image: { uri: photo } } },
+        ] },
+        anotherStory: { post_id: '789', attachments: [{ media: { __typename: 'Video', browser_native_sd_url: other } }] },
+    }));
+    await expect(readPrimaryMedia({ url: 'https://www.facebook.com/groups/456/permalink/123/', extractor: 'facebook.*' }))
+        .resolves.toEqual({
+            kind: 'album', items: [expect.objectContaining({ video: true, url: video }), { image: photo }],
+        });
+});
+
+test('keeps the original aspect ratio when choosing a smaller Threads image', async () => {
+    const portrait = 'https://scontent.cdninstagram.com/portrait.jpg';
+    jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(page({ post: {
+        code: 'target', media_type: 1, original_width: 1500, original_height: 4000,
+        image_versions2: { candidates: [
+            { url: photo, width: 640, height: 640 },
+            { url: portrait, width: 480, height: 1280 },
+        ] },
+    } }));
+    await expect(readPrimaryMedia({ url: 'https://www.threads.com/@author/post/target', extractor: 'threads' }))
+        .resolves.toEqual({ kind: 'images', urls: [portrait] });
 });
 
 test.each([

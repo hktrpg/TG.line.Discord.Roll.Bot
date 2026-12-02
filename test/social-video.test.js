@@ -3,6 +3,7 @@
 const { execFile } = require('node:child_process');
 const { readFile, writeFile, stat, statfs, truncate } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
+const { join } = require('node:path');
 const { viplevelCheckGroup, viplevelCheckUser } = require('../modules/patreon/veryImportantPerson');
 const { acquireVideoLease, reserveVideoQuota } = require('../modules/chat/social-video-quota');
 const { readPrimaryMedia, postVideoLength, downloadPostVideo, downloadPostImages } = require('../modules/chat/social-post-media');
@@ -784,6 +785,58 @@ test('a Facebook share cannot download when its canonical post also requires log
     expect(fetcher).toHaveBeenNthCalledWith(3, 'https://www.facebook.com/456/posts/123/', expect.anything());
     expect(execFile).not.toHaveBeenCalled();
     expect(request.sendMedia).not.toHaveBeenCalled();
+});
+
+test('recognizes the Facebook share destination and explains when no public media is available', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const share = 'https://www.facebook.com/share/v/1ADLWc2iL6/';
+    const destination = 'https://www.facebook.com/groups/186681421389918/permalink/29661220580175945/';
+    const fetcher = jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response(null, { status: 302, headers: { location: destination + '?rdid=share' } }),
+    );
+    readPrimaryMedia.mockResolvedValue({ kind: 'unavailable' });
+    const request = telegram({ text: '.video ' + share + '?mibextid=wwXIfr' });
+
+    await handleSocialVideo(request);
+
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(readPrimaryMedia).toHaveBeenCalledWith(expect.objectContaining({ url: destination }), expect.any(Number));
+    expect(request.sendText).toHaveBeenCalledWith(expect.stringContaining('未向未登入的訪客提供影片或圖片'));
+    expect(request.sendMedia).not.toHaveBeenCalled();
+    expect(refund).toHaveBeenCalledTimes(1);
+});
+
+test.each([['Telegram', -100_123], ['Discord', '456']])('%s uploads the photo and both videos in one post', async (platform, groupId) => {
+    const image = 'https://scontent.cdninstagram.com/cover.jpg';
+    const first = 'https://scontent.cdninstagram.com/clip1.mp4';
+    const second = 'https://scontent.cdninstagram.com/clip2.mp4';
+    process.env.SOCIAL_VIDEO_THREADS_ENABLED = 'true';
+    readPrimaryMedia.mockResolvedValue({ kind: 'album', items: [
+        { video: true, url: first }, { image }, { video: true, url: second },
+    ] });
+    downloadPostVideo.mockImplementation((_url, file) => writeFile(file, 'clip'));
+    downloadPostImages.mockImplementation(async (_urls, directory) => {
+        const file = join(directory, 'photo.jpg');
+        await writeFile(file, 'photo');
+        return [{ file, name: 'photo.jpg', contentType: 'image/jpeg' }];
+    });
+    const request = telegram({
+        platform, groupId, text: '.video https://www.threads.com/share/GojqrMvE_', deleteCommand: jest.fn(),
+    });
+    request.sendMedia.mockImplementation(async ({ attachments }) => {
+        expect(attachments.map(attachment => attachment.name)).toEqual(['social-video-1.mp4', 'photo.jpg', 'social-video-3.mp4']);
+        for (const { file } of attachments) {
+            const details = await stat(file);
+            expect(details.isFile()).toBe(true);
+        }
+    });
+
+    await handleSocialVideo(request);
+
+    expect(downloadPostVideo.mock.calls.map(([url]) => url)).toEqual([first, second]);
+    expect(request.sendText).not.toHaveBeenCalled();
+    expect(request.sendMedia).toHaveBeenCalledTimes(1);
+    expect(request.deleteCommand).toHaveBeenCalledTimes(1);
 });
 
 test('uses the finished video pixel aspect ratio and orientation for Telegram dimensions', async () => {

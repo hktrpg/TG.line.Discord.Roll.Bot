@@ -139,13 +139,15 @@ test('Telegram propagates an attachment upload failure to the shared handler', a
     expect(calls.map(call => call.method)).toEqual(['sendVideo']);
 });
 
-test('Telegram attaches the caption once for a downloaded photo album', async () => {
-    const attachments = [{ file: 'fake.jpg' }, { file: 'other.jpg' }];
+test('Telegram sends the photo and video in one album with one caption', async () => {
+    const attachments = [{ file: 'fake.jpg' }, ...video];
     const { calls, result } = await runTelegramCommand(input => input.sendMedia({ attachments, url }));
 
     expect(result.status).toBe('fulfilled');
     expect(calls.map(call => call.method)).toEqual(['sendMediaGroup']);
     expect(calls[0].payload.media[0].caption).toBe('@TestSender : 已下載 ' + url);
+    expect(calls[0].payload.media[0].type).toBe('photo');
+    expect(calls[0].payload.media[1]).toMatchObject({ type: 'video', width: 720, height: 1280, supports_streaming: true });
     expect(calls[0].payload.media[1].caption).toBeUndefined();
     expect(calls[0].payload.message_thread_id).toBe(10);
 });

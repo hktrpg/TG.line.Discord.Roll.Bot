@@ -10,6 +10,7 @@ const { isEnvEnabled } = require('../../utils/env-flag');
 const { acquireVideoLease, reserveVideoQuota } = require('./social-video-quota');
 const {
     readPrimaryMedia, postVideoLength, downloadPostVideo, downloadPostImages,
+    facebookPostRoute, facebookGroupPostRoute,
     xPostRoute, redditPostRoute, redditVideoRoute, redditPhotoRoute,
 } = require('./social-post-media');
 const { createVideoScratch, hasVideoCapacity, watchVideoDownload } = require('./social-video-runtime');
@@ -66,7 +67,12 @@ const sources = [
     {
         extractor: 'facebook.*',
         hosts: ['facebook.com', 'www.facebook.com', 'm.facebook.com', 'web.facebook.com'],
-        path: /^\/[\w.-]+\/posts\/(?:[^/]+\/)?(?:\d+|pfbid[\w]+)\/?$/i,
+        path: facebookPostRoute,
+    },
+    {
+        extractor: 'facebook.*',
+        hosts: ['facebook.com', 'www.facebook.com', 'm.facebook.com', 'web.facebook.com'],
+        path: facebookGroupPostRoute,
     },
     {
         extractor: 'facebook.*',
@@ -247,10 +253,15 @@ function videoDisplayDimensions(video) {
         : { width: displayWidth, height };
 }
 
+function downloadTimeout(milliseconds, parent) {
+    const timeout = AbortSignal.timeout(milliseconds);
+    return parent ? AbortSignal.any([parent, timeout]) : timeout;
+}
+
 async function stagePostTracks(tracks, input, directory, maxBytes, ffmpeg, options) {
     const video = join(directory, 'post-video-track.mp4');
     const audio = join(directory, 'post-audio-track.m4a');
-    const signal = AbortSignal.timeout(30_000);
+    const signal = downloadTimeout(30_000, options.signal);
     const byteLimit = maxBytes - 65_536;
     await downloadPostVideo(tracks.video, video, byteLimit, signal);
     const extraInput = [];
@@ -270,24 +281,24 @@ async function stagePostTracks(tracks, input, directory, maxBytes, ffmpeg, optio
     await rm(audio, { force: true });
 }
 
-async function downloadSocialVideo(link, directory, maxBytes, primary) {
+async function downloadSocialVideo(link, directory, maxBytes, primary, { name = 'social-video.mp4', signal } = {}) {
     checkVideoDuration(primary?.duration);
     const input = join(directory, 'source.mp4');
-    const output = join(directory, 'social-video.mp4');
+    const output = join(directory, name);
     const sizeFilter = `[filesize<=?${MAX_SOURCE_BYTES}][filesize_approx<=?${MAX_SOURCE_BYTES}]`;
     const videoFormat = `bv[ext=mp4][protocol=https]${sizeFilter}`;
     const audioFormat = `ba[ext=m4a][protocol=https]${sizeFilter}`;
     const singleFormat = `b[ext=mp4][protocol=https]${sizeFilter}`;
-    const options = { env: subprocessEnv(directory), cwd: directory, windowsHide: true, maxBuffer: 64 * 1024, killSignal: 'SIGKILL' };
+    const options = { env: subprocessEnv(directory), cwd: directory, windowsHide: true, maxBuffer: 64 * 1024, killSignal: 'SIGKILL', signal };
     const { ytDlp, ffmpeg, ffprobe, ffmpegLocation } = getVideoExecutables();
     const ffmpegArgs = ffmpegLocation ? ['--ffmpeg-location', ffmpegLocation] : [];
     if (primary?.url || primary?.tracks) {
         const { url, tracks } = primary;
-        const bytes = url && tracks ? await postVideoLength(url).catch(() => 0) : 0;
+        const bytes = url && tracks ? await postVideoLength(url, downloadTimeout(5000, signal)).catch(() => 0) : 0;
         let useTracks = Boolean(tracks && (!url || bytes + 65_536 > maxBytes));
         if (!useTracks) {
             try {
-                await downloadPostVideo(url, input, MAX_SOURCE_BYTES);
+                await downloadPostVideo(url, input, MAX_SOURCE_BYTES, downloadTimeout(30_000, signal));
                 const downloaded = await stat(input);
                 useTracks = Boolean(tracks && downloaded.size + 65_536 > maxBytes);
             } catch (error) {
@@ -308,7 +319,8 @@ async function downloadSocialVideo(link, directory, maxBytes, primary) {
             '--print', 'pre_process:HKTRPG_VIDEO %(duration)j %(is_live)j', '--no-simulate',
             '--match-filter', `!is_live & duration <=? ${MAX_DURATION}`, '--max-filesize', String(MAX_SOURCE_BYTES),
             ...ffmpegArgs, '--format-sort', 'res:720', '--format', `${singleFormat}/${videoFormat}+${audioFormat}/${videoFormat}`,
-            '--merge-output-format', 'mp4', '--output', input, '--', link.url,
+            '--merge-output-format', 'mp4', '--output', input, '--',
+            primary?.watchId ? 'https://www.facebook.com/watch/?v=' + primary.watchId : link.url,
         ], { ...options, timeout: 45_000 });
         const { stdout } = await watchVideoDownload(execution, directory).catch(error => {
             checkDownloaderMetadata(error.stdout);
@@ -380,7 +392,38 @@ async function downloadSocialVideo(link, directory, maxBytes, primary) {
     if (ready.duration < duration - 0.5) {
         throw new VideoRequestError(`處理後的影片只有約 ${formatVideoDuration(ready.duration)}，原片約 ${formatVideoDuration(duration)}。請試較短或較小的影片，本平台的附件上限為 ${maxBytes / MIB} MiB。`);
     }
-    return { file: output, dimensions: videoDisplayDimensions(ready.video) };
+    await rm(input, { force: true });
+    return { file: output, name, contentType: 'video/mp4', dimensions: videoDisplayDimensions(ready.video) };
+}
+
+async function downloadSocialAlbum(post, items, directory, maxBytes) {
+    // Leave time for the upload and cleanup before the shared job lease expires.
+    const signal = AbortSignal.timeout(120_000);
+    const photos = await downloadPostImages(items.map(item => item.image).filter(Boolean), directory, downloadTimeout(18_000, signal));
+    let available = maxBytes;
+    for (const { file } of photos) {
+        const { size } = await stat(file);
+        available -= size;
+    }
+
+    const attachments = [];
+    let photoIndex = 0;
+    for (const item of items) {
+        if (item.image) {
+            attachments.push(photos[photoIndex++]);
+        } else {
+            if (available <= 65_536) {
+                throw new VideoRequestError('貼文附件合計超過本平台 ' + maxBytes / MIB + ' MiB 上限。');
+            }
+            const name = 'social-video-' + (attachments.length + 1) + '.mp4';
+            const video = await downloadSocialVideo(post, directory, available, item, { name, signal });
+            const { size } = await stat(video.file);
+            available -= size;
+            attachments.push(video);
+        }
+    }
+    signal.throwIfAborted();
+    return attachments;
 }
 
 function sanitizeSocialVideoLogText(value, maxLength = 400) {
@@ -615,19 +658,23 @@ async function handleSocialVideo({
             if (post.extractor === 'instagram.*' && /\/reel\//.test(new URL(post.url).pathname)) return null;
             throw error;
         });
+        if (primary?.kind === 'unavailable' && post.extractor === 'facebook.*'
+            && facebookGroupPostRoute.test(new URL(post.url).pathname)) {
+            throw new VideoRequestError('已找到 Facebook 群組貼文，但 Facebook 未向未登入的訪客提供影片或圖片。請貼可公開播放的原始影片或貼文連結。');
+        }
         if (primary?.kind === 'empty' || primary?.kind === 'unavailable'
-            || (post.extractor === 'threads' && !primary?.url && !primary?.tracks && primary?.kind !== 'images')) {
+            || (post.extractor === 'threads' && (!primary || (primary.kind === 'video' && !primary.url && !primary.tracks)))) {
             if (reservation?.refund) await reservation.refund().catch(() => console.warn('[Social video] Could not refund video quota'));
             await reply(primary?.kind === 'empty' ? failureMessages.empty : failureMessages.download);
             return;
         }
-        attachments = primary?.kind === 'images'
-            ? await downloadPostImages(primary.urls, directory)
-            : [{
-                ...await downloadSocialVideo(post, directory, config.maxBytes, primary),
-                name: 'social-video.mp4',
-                contentType: 'video/mp4',
-            }];
+        if (primary?.kind === 'album') {
+            attachments = await downloadSocialAlbum(post, primary.items, directory, config.maxBytes);
+        } else if (primary?.kind === 'images') {
+            attachments = await downloadPostImages(primary.urls, directory);
+        } else {
+            attachments = [await downloadSocialVideo(post, directory, config.maxBytes, primary)];
+        }
         stage = 'upload';
         await sendMedia({ attachments, url: link.url });
         try {

@@ -90,8 +90,10 @@ function createTelegramVideoRequest(ctx) {
                     : ctx.replyWithPhoto(media, options, signal);
             }
             const { caption, caption_entities, ...albumOptions } = options;
-            const album = attachments.map(({ file }, index) => ({
-                type: 'photo',
+            const album = attachments.map(({ file, contentType, dimensions }, index) => ({
+                ...(contentType === 'video/mp4'
+                    ? { type: 'video', ...dimensions, supports_streaming: true }
+                    : { type: 'photo' }),
                 media: new InputFile(file),
                 ...(index === 0 && { caption, caption_entities }),
             }));

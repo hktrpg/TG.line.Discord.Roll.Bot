@@ -31,8 +31,30 @@
     ];
     const dateText = (d) => esc(d || '');
     const art = (name) => `<img src="/campaigns/cover/${encodeURIComponent(name || 'atlas')}" alt="">`;
-    const hero = (title, subtitle, cover = 'atlas', actions = '') =>
-        `<section class="hero"><div class="intro"><h1>${esc(title)}</h1><p>${esc(subtitle)}</p>${actions}</div><div class="art">${art(cover)}</div></section>`;
+    const coverClass = (name) => (covers.some(([key]) => key === name) ? name : 'atlas');
+    function coverPicker(selected = 'atlas') {
+        return `<fieldset class="picker"><legend>團誌封面</legend><div>${covers
+            .map(
+                ([value, title]) =>
+                    `<label><input type="radio" name="cover" value="${value}" ${value === selected ? 'checked' : ''}><span class="swatch theme-${value}">${art(value)}</span><span>${esc(title)}</span></label>`
+            )
+            .join('')}</div></fieldset>`;
+    }
+    const statusTag = (status) =>
+        `<span class="tag ${status === '進行中' ? 'active' : ''}">${esc(status)}</span>`;
+    function hero(title, subtitle, cover, actions = '') {
+        const groupCover = cover !== undefined;
+        return `<section class="hero ${groupCover ? 'bound theme-' + coverClass(cover) : 'landscape'}">
+        <div class="intro"><h1>${esc(title)}</h1>${subtitle ? `<p>${esc(subtitle)}</p>` : ''}
+        ${actions ? `<div class="actions">${actions}</div>` : ''}</div>
+        ${groupCover ? `<div class="book-art" aria-hidden="true"><div class="plate">${art(cover)}</div></div>` : ''}</section>`;
+    }
+    function sectionHead(title, action = '') {
+        return `<div class="sectionhead"><h2>${esc(title)}</h2>${action}</div>`;
+    }
+    function copyField(title, name, value) {
+        return `<label>${esc(title)}<span class="copy-field"><input type="text" name="${name}" value="${esc(value)}" readonly>${button('複製', 'copy', name)}</span></label>`;
+    }
     const clock = (ms) => new Date(ms || 0).toISOString().slice(11, 19);
     const stateNames = {
         uploaded: '等待轉檔',
@@ -107,9 +129,11 @@
         $('#account').textContent = '';
     }
     function loginPage() {
-        app.innerHTML =
-            hero('跑團手帳', '把每次冒險收進同一本團誌。') +
-            `<div class="panel login"><h2>登入手帳</h2><form id="login">${input('HKTRPG 帳號', 'username')}${input('密碼', 'password', '', true, 'password')}<button class="primary">登入</button></form><p class="sub">使用角色卡帳號。新玩家可在 HKTRPG Bot 私訊使用 <code>.admin account 帳號 密碼</code> 建立帳號。</p></div>`;
+        app.innerHTML = `<div class="signin"><section class="signin-art landscape"><div><h1>跑團手帳</h1><p>在團誌裡記下角色、場次與每一次冒險。</p></div></section>
+            <section class="login"><h2>登入手帳</h2><form id="login">
+            <label>HKTRPG 帳號<input name="username" required autocomplete="username" autocapitalize="none"></label>
+            <label>密碼<input name="password" type="password" required autocomplete="current-password"></label>
+            <button class="primary">登入</button></form><details class="help"><summary>第一次使用？</summary><p>在 HKTRPG Bot 私訊輸入 <code>.admin account 帳號 密碼</code> 建立角色卡帳號。</p></details></section></div>`;
         $('#login').addEventListener('submit', async (e) => {
             e.preventDefault();
             const form = e.currentTarget,
@@ -153,98 +177,193 @@
         modalSave = save;
         modal.showModal();
     }
+    function card(g) {
+        const link = '#/g/' + encodeURIComponent(g._id);
+        const last = g.latest;
+        return `<article class="card theme-${coverClass(g.cover)}">
+            <a class="folio-cover" href="${link}" aria-label="${esc(g.name)}"><span class="cover-role">${g.gm ? '主持人' : '玩家'}</span>
+                <span class="cover-system">${esc(g.system)}</span><span class="plate">${art(g.cover)}</span></a>
+            <div class="card-body">${statusTag(g.status)}<h3><a href="${link}">${esc(g.name)}</a></h3>
+            ${g.characters.length > 0 ? `<p class="sub">${esc(g.characters.join('、'))}</p>` : ''}</div>
+            ${
+                last
+                    ? `<a class="card-foot" href="${link}/s/${encodeURIComponent(last._id)}"><span><small>最近場次 · ${dateText(last.date)}</small><b>${esc(last.title)}</b></span><span aria-hidden="true">↗</span></a>`
+                    : `<a class="card-foot" href="${link}"><span>開啟團誌</span><span aria-hidden="true">→</span></a>`
+            }</article>`;
+    }
     function shelf() {
+        const term = search.trim().toLowerCase();
         const matching = groups.filter(
             (g) =>
                 (filter === '全部' || g.status === filter) &&
-                (!search ||
-                    [g.name, g.system, ...g.characters]
-                        .join(' ')
-                        .toLowerCase()
-                        .includes(search.toLowerCase()))
+                [g.name, g.system, ...g.characters].join(' ').toLowerCase().includes(term)
         );
         $('#shelf').innerHTML =
             matching.length > 0
-                ? matching
-                      .map(
-                          (g) =>
-                              `<a class="card" href="#/g/${esc(g._id)}"><div class="cover">${art(g.cover)}</div><div class="card-body"><span class="tag">${esc(g.status)}</span><h3>${esc(g.name)}</h3><p>${esc([g.system, g.gm ? 'GM' : null, ...g.characters].filter(Boolean).join(' · '))}</p><p class="sub">${g.latest ? dateText(g.latest.date) + ' · ' + esc(g.latest.title) : '尚無場次'}</p></div></a>`
-                      )
-                      .join('')
-                : '<div class="empty">沒有符合的團。</div>';
+                ? matching.map(card).join('')
+                : `<div class="empty"><h3>${groups.length > 0 ? '找不到符合的團' : '還沒有團誌'}</h3>
+            <p>${groups.length > 0 ? '試試其他團名、角色名或團狀態。' : '建立自己的團，或用 GM 給你的邀請碼加入。'}</p>
+            ${groups.length > 0 ? button('清除篩選', 'reset-filter') : ''}</div>`;
+        for (const b of document.querySelectorAll('[data-filter]'))
+            b.setAttribute('aria-pressed', String(b.dataset.filter === filter));
     }
     function home() {
+        const active = groups.filter((g) => g.status === '進行中').length;
         app.innerHTML =
             hero(
                 '我的團',
-                groups.length > 0
-                    ? `共 ${groups.length} 個團，${groups.filter((g) => g.status === '進行中').length} 個正在進行。`
-                    : '建立第一個團，記下你的角色和第一場冒險。',
-                'atlas',
-                button('＋ 建立新團', 'new-group', '', 'primary') + ' ' + button('加入團', 'join')
+                groups.length > 0 ? `${groups.length} 個團誌　·　${active} 個進行中` : '',
+                undefined,
+                button('＋ 建立新團', 'new-group', '', 'primary') + button('加入團', 'join')
             ) +
-            `<div class="sectionhead"><h2>團誌收藏</h2><div class="chips"><input id="search" aria-label="搜尋團或角色" placeholder="搜尋團或角色" value="${esc(search)}"><select id="filter" aria-label="團狀態">${['全部', '進行中', '暫停', '完結'].map((x) => `<option ${x === filter ? 'selected' : ''}>${x}</option>`).join('')}</select></div></div><div class="grid" id="shelf"></div>`;
-        shelf();
+            `<section class="library">${sectionHead('團誌收藏', `<label class="search"><span aria-hidden="true"></span><input type="search" id="search" aria-label="搜尋團或角色" placeholder="搜尋團或角色" value="${esc(search)}"></label>`)}
+            <div class="filters" role="group" aria-label="團狀態">${['全部', '進行中', '暫停', '完結']
+                .map(
+                    (s) =>
+                        `<button type="button" data-filter="${s}" aria-pressed="${filter === s}">${s} <small>${s === '全部' ? groups.length : groups.filter((g) => g.status === s).length}</small></button>`
+                )
+                .join('')}</div>
+            <div class="grid" id="shelf"></div></section>`;
         $('#search').addEventListener('input', (e) => {
             search = e.target.value;
             shelf();
         });
-        $('#filter').addEventListener('change', (e) => {
-            filter = e.target.value;
-            shelf();
-        });
+        shelf();
+    }
+    function timelineEntry(g, s) {
+        const date = (s.date || '').split('-');
+        return `<a class="entry" href="#/g/${encodeURIComponent(g._id)}/s/${encodeURIComponent(s._id)}"><time datetime="${dateText(s.date)}">
+            <span>${esc(date[0])} · ${esc(date[1])} 月</span><b>${esc(date[2])}</b></time>
+            <span class="entry-copy"><strong>${esc(s.title)}</strong><small>${s.attendees?.length ? `${s.attendees.length} 位角色出席 · ` : ''}${s.published ? '已發布回顧' : '尚未發布回顧'}</small></span><span aria-hidden="true">→</span></a>`;
+    }
+    function characterView(c, g) {
+        return `<article class="character"><span class="initial" aria-hidden="true">${esc([...(c.name || '？')][0])}</span><div><h3>${esc(c.name)}</h3>
+            ${c.bio ? `<p class="prose">${esc(c.bio)}</p>` : ''}
+            ${c.mine ? button('編輯我的角色', 'edit-character', c._id, 'mini') : ''}
+            ${g.gm && c.canPublish ? button(c.shared ? '撤回角色展示' : '加入公開展示', 'share-character', c._id, 'mini') : ''}</div></article>`;
     }
     function groupPage() {
         const g = group;
+        const publicLink = g.public
+            ? `<a class="btn quiet" href="/campaigns/share/${encodeURIComponent(g._id)}">公開展示頁 ↗</a>`
+            : '';
         app.innerHTML =
-            `<div class="crumb"><a href="#/">我的團</a> ／ ${esc(g.name)}</div>` +
+            `<nav class="crumb" aria-label="目前位置"><a href="#/">我的團</a><i>／</i>${esc(g.name)}</nav>` +
             hero(
                 g.name,
-                [g.system, g.status].filter(Boolean).join(' · '),
+                [g.system, g.status].filter(Boolean).join('　·　'),
                 g.cover,
                 g.gm
-                    ? button('＋ 新場次', 'new-session', '', 'primary') + ' ' + button('邀請團員', 'invite')
+                    ? button('＋ 新增場次', 'new-session', '', 'primary') + button('邀請團員', 'invite')
                     : ''
             ) +
-            `<div class="strip actions">${g.gm ? button('團設定', 'settings') : ''} ${g.public ? `<a class="btn" href="/campaigns/share/${g._id}">公開展示頁 ↗</a>` : ''} ${button('加入我的角色', 'character')}</div><div class="cols"><section><div class="sectionhead"><h2>場次時間線</h2></div><div class="timeline">${g.sessions.map((s) => `<a class="entry" href="#/g/${g._id}/s/${s._id}"><time>${dateText(s.date)}</time><h3>${esc(s.title)}</h3></a>`).join('') || '<div class="empty">新增場次後，團錄會按日期排列在這裡。</div>'}</div></section><section><div class="sectionhead"><h2>團中角色</h2></div><div class="panel">${g.characters.map((c) => `<div class="listrow"><h3>${esc(c.name)}</h3><p class="prose">${esc(c.bio)}</p>${c.mine ? button('編輯我的角色', 'edit-character', c._id, 'mini') : ''} ${g.gm && c.canPublish ? button(c.shared ? '撤回角色展示' : '加入公開展示', 'share-character', c._id, 'mini') : ''}</div>`).join('') || '尚未加入角色。'}</div></section></div>`;
+            `<div class="cols"><section>${sectionHead('場次時間線', `<span class="count">${g.sessions.length} 場</span>`)}
+                <div class="timeline">${g.sessions.map((s) => timelineEntry(g, s)).join('') || '<div class="empty">第一場冒險將從這裡開始。</div>'}</div></section>
+                <aside>${sectionHead('團中角色', button('＋ 加入角色', 'character', '', 'mini'))}
+                <div class="panel cast">${g.characters.map((c) => characterView(c, g)).join('') || '<p class="sub">尚未加入角色。</p>'}</div>
+                <div class="actions utility">${g.gm ? button('團設定', 'settings', '', 'quiet') : ''}${publicLink}</div></aside></div>`;
     }
     function publicPage(g) {
         app.innerHTML =
-            hero(g.name, [g.system, g.status].filter(Boolean).join(' · '), g.cover) +
-            `<div class="cols"><section><h2>公開團錄</h2>${g.sessions.map((s) => `<article class="panel public-recap"><time>${dateText(s.date)}</time><h3>${esc(s.title)}</h3><p class="prose">${esc(s.recap)}</p></article>`).join('') || '<p>尚無公開回顧。</p>'}</section><section><h2>登場角色</h2>${g.characters.map((c) => `<article class="panel public-recap"><h3>${esc(c.name)}</h3><p class="prose">${esc(c.bio)}</p></article>`).join('') || '<p>尚無公開角色。</p>'}</section></div>`;
+            hero(g.name, [g.system, g.status].filter(Boolean).join('　·　'), g.cover) +
+            `<div class="cols"><section>${sectionHead('公開團錄')}${g.sessions.map((s) => `<article class="panel public-recap"><time>${dateText(s.date)}</time><h3>${esc(s.title)}</h3><p class="prose">${esc(s.recap)}</p></article>`).join('') || '<div class="empty">尚無公開回顧。</div>'}</section>
+            <aside>${sectionHead('登場角色')}<div class="panel cast">${g.characters.map((c) => characterView(c, {})).join('') || '<p>尚無公開角色。</p>'}</div></aside></div>`;
+    }
+    function recapPane(s, g) {
+        const draftReady = g.gm && !s.published && s.draft;
+        const content = s.published || (draftReady ? s.draft : '');
+        return `<article class="panel manuscript">${sectionHead('劇情回顧', draftReady ? '<span class="tag">草稿</span>' : '')}
+            ${content ? `<p class="prose reading">${esc(content)}</p>` : `<p class="empty-inline">尚未發布這一場的回顧。</p>`}
+            ${
+                g.gm
+                    ? `<div class="actions">${button(s.draft || s.published ? '編輯團錄' : '撰寫團錄', 'edit-recap', '', 'primary')}
+            ${g.pilot && (page > 0 || cues.length > 0) ? button('產生回顧', 'generate') : ''}${s.publicRecap ? button('撤回公開回顧', 'unshare', '', 'quiet') : ''}</div>
+            ${s.recapState ? `<p class="sub">${esc(stateNames[s.recapState] || s.recapState)} ${esc(s.recapError)}</p>` : ''}`
+                    : ''
+            }</article>`;
+    }
+    function recordPane(s, g) {
+        const ready = s.media.filter((m) => m.state === 'ready');
+        const cost = Math.ceil(ready.reduce((n, m) => n + m.duration, 0) / 6000) / 10;
+        return `<section class="panel">${sectionHead('錄音與逐字稿', `<span class="tag ${s.live ? 'active' : ''}">${s.live ? (s.live.recording ? '錄音中' : 'Discord 已連接') : 'Discord 未連接'}</span>`)}
+        ${s.live?.notice ? `<p class="sub">${esc(s.live.notice)}</p>` : ''}
+        ${
+            g.gm
+                ? `<div class="actions">${!s.live ? button('配對 Discord', 'pair', '', 'primary') : ''}
+        ${button('匯入 Craig 檔案', 'import')}${ready.length > 0 && g.pilot ? button('轉錄 ' + cost + ' 音軌分鐘', 'transcribe') : ''}</div>`
+                : ''
+        }
+        ${s.media
+            .map(
+                (
+                    m
+                ) => `<div class="listrow"><div><strong>${esc(m.speaker)}</strong> · ${esc(m.name)} <span class="tag">${esc(stateNames[m.state] || m.state)}</span></div><div class="actions">
+        ${g.gm ? button('對應角色', 'speaker', m._id, 'mini') : ''}
+        ${m.duration && m.state !== 'expired' ? button('回聽', 'listen', m._id, 'mini') + `<a class="btn mini" href="/campaigns/api/media/${encodeURIComponent(m._id)}/audio" download="${esc(m.name)}.flac">下載</a>` : ''}
+        ${m.state === 'failed' ? esc(m.error) + (g.gm && m.pending == null ? button('重試', 'retry', m._id, 'mini') : '') : ''}</div></div>`
+            )
+            .join('')}
+        <audio controls id="replay" hidden></audio><div id="cues"></div></section>`;
+    }
+    function musicPane(s) {
+        const playback = s.live
+            ? `<div class="transport"><div class="actions">${button('暫停', 'pause')}${button('繼續', 'resume')}${button('停止', 'stop')}</div><label>音量<input id="volume" type="range" min="0" max="100" value="60"></label></div>`
+            : '<p class="sub playback-hint">可先查看曲目。配對 Discord 後，便能在語音頻道播放。</p>';
+        return `<section class="panel">${sectionHead('場景配樂', `<span class="tag ${s.live ? 'active' : ''}">${s.live ? 'Discord 已連接' : 'Discord 未連接'}</span>`)}
+        <div class="score">${input('時代', 'era', '1920年代')}${input('氛圍', 'mood', '懸疑')}
+        <label>緊張度 <span class="meter"><input type="range" name="tension" min="1" max="5" value="2"><output id="tension-value">2 / 5</output></span></label></div>
+        <div class="actions">${s.live ? button('按場景播放', 'scene-play', '', 'primary') : button('配對 Discord', 'pair', '', 'primary')}${button('查看曲目', 'match')}${button('上傳配樂', 'upload-song', '', 'quiet')}</div>
+        ${!s.live ? playback : ''}<div id="songs" aria-live="polite"></div>${s.live ? playback : ''}</section>`;
+    }
+    function selectPane(name, updateUrl = false) {
+        const tabs = [...document.querySelectorAll('[data-pane]')];
+        const selected = tabs.find((tab) => tab.dataset.pane === name) || tabs[0];
+        for (const tab of tabs) {
+            const current = tab === selected;
+            tab.setAttribute('aria-selected', String(current));
+            tab.tabIndex = current ? 0 : -1;
+            document.getElementById(tab.getAttribute('aria-controls')).hidden = !current;
+        }
+        if (updateUrl)
+            history.replaceState(null, '', `#/g/${group._id}/s/${scene._id}/${selected.dataset.pane}`);
     }
     function scenePage() {
         const s = scene,
             g = group;
-        const ready = s.media.filter((m) => m.state === 'ready');
-        const cost = Math.ceil(ready.reduce((n, m) => n + m.duration, 0) / 6000) / 10;
-        app.innerHTML = `<div class="crumb"><a href="#/">我的團</a> ／ <a href="#/g/${g._id}">${esc(g.name)}</a> ／ 場次</div><div class="sectionhead"><div><p class="sub">${dateText(s.date)} · ${esc(s.locale)}</p><h1>${esc(s.title)}</h1></div>${button('重新整理', 'refresh')}</div><p class="sub">出席角色　${esc(
-            g.characters
-                .filter((c) => s.attendees.includes(c._id))
-                .map((c) => c.name)
-                .join('、') || '尚未登記'
-        )}</p>
-    <div class="panel"><h2>劇情回顧</h2><p class="prose">${esc(s.published || '尚未發布回顧。')}</p>${g.gm ? `<div class="actions">${button('編輯團錄', 'edit-recap', '', 'primary')} ${button('從逐字稿產生回顧', 'generate')} ${s.publicRecap ? button('撤回公開回顧', 'unshare') : ''}</div><p class="sub">${esc(stateNames[s.recapState] || '')} ${esc(s.recapError || '')}</p>` : ''}</div>
-    <details><summary>我的私人筆記</summary><p class="prose">${esc(s.note || '只有你能閱讀這段筆記。')}</p>${button('寫筆記', 'note')}</details>
-    <details open><summary>錄音與逐字稿</summary>${g.gm ? `<div class="actions">${button('配對 Discord', 'pair')} ${button('匯入 Craig 檔案', 'import')} ${ready.length > 0 && g.pilot ? button('轉錄 ' + cost + ' 音軌分鐘', 'transcribe') : ''}</div>` : ''}
-    <p class="sub">${s.live ? (s.live.recording ? 'Discord 錄音中' : 'Discord 語音已連接') : 'Discord 未連接'} ${esc(s.live?.notice || '')}</p>
-    ${s.media
-        .map(
-            (
-                m
-            ) => `<div class="listrow"><strong>${esc(m.speaker)}</strong> · ${esc(m.name)} <span class="tag">${esc(stateNames[m.state] || m.state)}</span> ${g.gm ? button('對應角色', 'speaker', m._id, 'mini') : ''}
-    ${m.duration && m.state !== 'expired' ? button('回聽', 'listen', m._id, 'mini') + ' ' + `<a class="btn mini" href="/campaigns/api/media/${m._id}/audio" download="${esc(m.name)}.flac">下載</a>` : ''}
-    ${m.state === 'failed' ? esc(m.error) + (g.gm && m.pending == null ? button('重試', 'retry', m._id, 'mini') : '') : ''}</div>`
-        )
-        .join('')}
-    <audio controls id="replay" hidden></audio><div id="cues"></div></details>
-    ${g.gm ? `<details><summary>場景配樂</summary><div class="score">${input('時代', 'era', '1920年代')}${input('氛圍', 'mood', '懸疑')}${select('緊張度', 'tension', ['1', '2', '3', '4', '5'], '2')}</div><div class="actions">${button('按場景播放', 'scene-play', '', 'primary') + button('查看曲目', 'match')}${button('上傳配樂', 'upload-song')}</div><div id="songs"></div><div class="actions">${button('暫停', 'pause')}${button('繼續', 'resume')}${button('停止', 'stop')}<label>音量 <input id="volume" type="range" min="0" max="100" value="60"></label></div></details>` : ''}`;
-        if (g.gm)
-            $('#volume').addEventListener('change', (e) =>
+        const attending = g.characters.filter((c) => s.attendees.includes(c._id));
+        const panes = [
+            ['recap', '團錄'],
+            ['record', '錄音'],
+            ...(g.gm ? [['music', '配樂']] : []),
+            ['notes', '私筆']
+        ];
+        const contents = {
+            recap: recapPane(s, g),
+            record: recordPane(s, g),
+            music: g.gm ? musicPane(s) : '',
+            notes: `<section class="panel manuscript">${sectionHead('我的私人筆記', '<span class="tag">只限本人</span>')}
+                <p class="${s.note ? 'prose reading' : 'empty-inline'}">${esc(s.note || '你可以在這裡記下角色的線索和想法。')}</p>
+                <div class="actions">${button('寫筆記', 'note', '', 'primary')}</div></section>`
+        };
+        app.innerHTML = `<nav class="crumb" aria-label="目前位置"><a href="#/">我的團</a><i>／</i><a href="#/g/${g._id}">${esc(g.name)}</a><i>／</i>場次</nav>
+            <div class="scene-head"><div><time datetime="${dateText(s.date)}">${dateText(s.date)}</time><h1>${esc(s.title)}</h1></div>
+            ${button('重新整理', 'refresh', '', 'quiet')}</div>
+            <div class="scene-layout"><div class="workbench"><div class="tabs" role="tablist" aria-label="場次工具">
+            ${panes.map(([id, label]) => `<button type="button" role="tab" id="tab-${id}" data-pane="${id}" aria-controls="pane-${id}">${label}</button>`).join('')}</div>
+            ${panes.map(([id]) => `<div role="tabpanel" id="pane-${id}" tabindex="0" aria-labelledby="tab-${id}" hidden>${contents[id]}</div>`).join('')}</div>
+            <aside class="session-info"><h2>場次資料</h2><dl><dt>跑團</dt><dd><a href="#/g/${g._id}">${esc(g.name)}</a></dd><dt>轉錄語言</dt><dd>${esc(s.locale === 'zh-TW' ? '台灣華語' : '香港粵語')}</dd>
+            <dt>出席角色</dt><dd>${esc(attending.map((c) => c.name).join('、') || '尚未登記')}</dd></dl></aside></div>`;
+        if (g.gm) {
+            $('[name=tension]').addEventListener('input', (e) => {
+                $('#tension-value').textContent = e.target.value + ' / 5';
+            });
+            $('#volume')?.addEventListener('change', (e) =>
                 callPlayer('volume', { volume: Number(e.target.value) }).catch((error) =>
                     notify(error.message)
                 )
             );
+        }
+        selectPane(location.hash.split('/')[5] || (s.live?.recording ? 'record' : 'recap'));
         showCues();
     }
     function audioForCue(cue) {
@@ -342,6 +461,25 @@
     async function action(name, id) {
         const post = (path, data = {}) => api(at() + path, data);
         switch (name) {
+            case 'reset-filter':
+                filter = '全部';
+                search = '';
+                $('#search').value = '';
+                shelf();
+                $('#search').focus();
+                return;
+            case 'copy': {
+                const el = $('#fields input[readonly]');
+                if (!el) return;
+                el.select();
+                try {
+                    await navigator.clipboard.writeText(el.value);
+                    $('#fields [data-act=copy]').textContent = '已複製';
+                } catch {
+                    $('#fields [data-act=copy]').textContent = '請手動複製';
+                }
+                return;
+            }
             case 'refresh':
                 return render();
             case 'logout':
@@ -352,9 +490,7 @@
             case 'new-group':
                 return dialog(
                     '建立新團',
-                    input('團名', 'name') +
-                        input('遊戲系統', 'system', '', false) +
-                        select('團誌封面', 'cover', covers),
+                    input('團名', 'name') + input('遊戲系統', 'system', '', false) + coverPicker(),
                     async (f) => {
                         const g = await api('/groups', Object.fromEntries(f));
                         location.hash = '/g/' + g.id;
@@ -375,7 +511,7 @@
                     '團設定',
                     input('團名', 'name', group.name) +
                         input('遊戲系統', 'system', group.system, false) +
-                        select('封面', 'cover', covers, group.cover) +
+                        coverPicker(group.cover) +
                         select('狀態', 'status', ['進行中', '暫停', '完結'], group.status) +
                         checked('啟用公開展示頁', 'public', group.public),
                     async (f) =>
@@ -385,7 +521,11 @@
                 const { code } = await api(base() + '/invite', {});
                 return dialog(
                     '邀請團員',
-                    input('邀請連結（七天內有效）', 'link', location.origin + '/campaigns#/join/' + code),
+                    copyField(
+                        '邀請連結（七天內有效）',
+                        'link',
+                        location.origin + '/campaigns#/join/' + code
+                    ),
                     () => {},
                     '完成'
                 );
@@ -480,7 +620,7 @@
                 const { code } = await post('/pair');
                 return dialog(
                     '配對 Discord',
-                    input('在語音頻道使用（十分鐘內有效）', 'command', '/campaign bind code:' + code),
+                    copyField('在語音頻道使用（十分鐘內有效）', 'command', '/campaign bind code:' + code),
                     () => {},
                     '完成'
                 );
@@ -583,7 +723,7 @@
                     tracks
                         .map(
                             (t) =>
-                                `<div class="listrow">${button('播放', 'play', t._id, 'mini')} <strong>${esc(t.title)}</strong> · ${esc(t.era)} ／ ${esc(t.mood)} ／ ${esc(t.tension)}</div>`
+                                `<div class="listrow">${scene.live ? button('播放', 'play', t._id, 'mini') : ''} <strong>${esc(t.title)}</strong> · ${esc(t.era)} ／ ${esc(t.mood)} ／ ${esc(t.tension)}</div>`
                         )
                         .join('');
                 return;
@@ -617,6 +757,15 @@
     document.addEventListener('click', async (e) => {
         const b = e.target.closest('button');
         if (!b) return;
+        if (b.dataset.filter) {
+            filter = b.dataset.filter;
+            shelf();
+            return;
+        }
+        if (b.dataset.pane) {
+            selectPane(b.dataset.pane, true);
+            return;
+        }
         if (b.hasAttribute('data-close')) {
             modal.close();
             return;
@@ -650,6 +799,23 @@
         } finally {
             b.disabled = false;
         }
+    });
+    document.querySelector('.skip').addEventListener('click', (e) => {
+        e.preventDefault();
+        app.focus();
+    });
+    document.addEventListener('keydown', (e) => {
+        const tab = e.target.closest('[data-pane]');
+        if (!tab || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+        const tabs = [...tab.parentElement.querySelectorAll('[data-pane]')];
+        let index = tabs.indexOf(tab);
+        if (e.key === 'Home') index = 0;
+        if (e.key === 'End') index = tabs.length - 1;
+        if (e.key === 'ArrowLeft') index = (index + tabs.length - 1) % tabs.length;
+        if (e.key === 'ArrowRight') index = (index + 1) % tabs.length;
+        e.preventDefault();
+        selectPane(tabs[index].dataset.pane, true);
+        tabs[index].focus();
     });
     window.addEventListener('hashchange', render);
     render();

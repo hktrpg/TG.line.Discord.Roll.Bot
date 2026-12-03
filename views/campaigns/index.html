@@ -10,26 +10,34 @@
         <script defer src="/campaigns/assets/journal.js"></script>
     </head>
     <body>
+        <a class="skip" href="#app">跳至內容</a>
         <header class="mast">
             <div class="wrap bar">
                 <a class="brand" href="/campaigns"
-                    ><span class="seal" aria-hidden="true">✧</span> HKTRPG <b>跑團手帳</b></a
+                    ><span class="seal" aria-hidden="true">✧</span
+                    ><span><b>HKTRPG</b><span class="wordmark">跑團手帳</span></span></a
                 >
-                <nav><a href="/home">骰子主頁</a><span id="account"></span></nav>
+                <nav aria-label="主導覽">
+                    <a class="back-site" href="/home">骰子主頁 <span aria-hidden="true">↗</span></a
+                    ><span id="account"></span>
+                </nav>
             </div>
         </header>
-        <main id="app" class="wrap" aria-busy="true"><p>讀取手帳中…</p></main>
+        <main id="app" class="wrap" tabindex="-1" aria-busy="true"><p>讀取手帳中…</p></main>
         <div role="status" id="message" hidden></div>
-        <dialog id="modal">
+        <dialog id="modal" aria-labelledby="dialog-title">
             <form id="editor">
                 <div class="dialoghead">
                     <h2 id="dialog-title"></h2>
                     <button type="button" data-close aria-label="關閉">×</button>
                 </div>
                 <div id="fields"></div>
-                <div class="actions"><button class="primary" type="submit">儲存</button></div>
+                <div class="actions dialog-actions">
+                    <button type="button" data-close>關閉</button
+                    ><button class="primary" type="submit">儲存</button>
+                </div>
             </form>
         </dialog>
-        <footer class="wrap">HKTRPG <span>／</span> 跑團手帳</footer>
+        <footer class="wrap"><span>HKTRPG</span><i aria-hidden="true"></i> 跑團手帳</footer>
     </body>
 </html>

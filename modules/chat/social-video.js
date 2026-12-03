@@ -19,8 +19,9 @@ const { getVideoExecutables } = require('./social-video-tools');
 const runFile = promisify(execFile);
 const MIB = 1024 * 1024;
 const MAX_SOURCE_BYTES = 30 * MIB;
-const MAX_DURATION = 300;
-const MAX_TRANSCODE_DURATION = 90;
+const MAX_DURATION = 30 * 60;
+const MAX_TRANSCODE_DURATION = 5 * 60;
+const SHORT_TRANSCODE_DURATION = 90;
 const MAX_TRANSCODE_FPS = 30;
 const platforms = {
     Telegram: { groups: 'SOCIAL_VIDEO_TELEGRAM_GROUP_IDS', maxBytes: MAX_SOURCE_BYTES },
@@ -281,6 +282,26 @@ async function stagePostTracks(tracks, input, directory, maxBytes, ffmpeg, optio
     await rm(audio, { force: true });
 }
 
+function transcodeOptions(duration, maxBytes, audio, frameRate) {
+    const extended = duration > SHORT_TRANSCODE_DURATION;
+    // Reserve space for MP4 overhead and AAC before assigning the video bitrate.
+    const audioKbps = extended ? 64 : 96;
+    const videoKbps = Math.min(1400, Math.floor(maxBytes * 0.9 * 8 / duration / 1000) - (audio ? audioKbps : 0));
+    if (extended && videoKbps < 96) {
+        throw new VideoRequestError(`剩餘附件空間 ${(maxBytes / MIB).toFixed(1)} MiB 不足以轉檔這段 ${formatVideoDuration(duration)}的影片。請試較小的版本。`);
+    }
+    const edge = extended && videoKbps < 700 ? 640 : 854;
+    const fps = extended ? Math.min(frameRate, 24) : 24;
+    const rateControl = extended
+        ? ['-b:v', videoKbps + 'k', '-maxrate', videoKbps + 'k', '-bufsize', 2 * videoKbps + 'k']
+        : ['-crf', '25', '-maxrate', '1400k', '-bufsize', '1400k'];
+    return [
+        '-vf', `scale='min(${edge},iw)':'min(${edge},ih)':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,fps=${fps}`,
+        '-c:v', 'libx264', '-preset', 'ultrafast', ...rateControl,
+        '-threads:v', '1', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', audioKbps + 'k', '-ac', '2',
+    ];
+}
+
 async function downloadSocialVideo(link, directory, maxBytes, primary, { name = 'social-video.mp4', signal } = {}) {
     checkVideoDuration(primary?.duration);
     const input = join(directory, 'source.mp4');
@@ -289,6 +310,13 @@ async function downloadSocialVideo(link, directory, maxBytes, primary, { name = 
     const videoFormat = `bv[ext=mp4][protocol=https]${sizeFilter}`;
     const audioFormat = `ba[ext=m4a][protocol=https]${sizeFilter}`;
     const singleFormat = `b[ext=mp4][protocol=https]${sizeFilter}`;
+    // Prefer a compatible single-file rendition that can be sent at this platform's limit.
+    const compatible = "b[ext=mp4][protocol=https][vcodec~='^(avc1|h264)'][acodec~='^(mp4a|aac)']";
+    const formats = [
+        `${compatible}[filesize<=${maxBytes}]`,
+        `${compatible}[filesize<=?${maxBytes}][filesize_approx<=${maxBytes}]`,
+        singleFormat, `${videoFormat}+${audioFormat}`, videoFormat,
+    ];
     const options = { env: subprocessEnv(directory), cwd: directory, windowsHide: true, maxBuffer: 64 * 1024, killSignal: 'SIGKILL', signal };
     const { ytDlp, ffmpeg, ffprobe, ffmpegLocation } = getVideoExecutables();
     const ffmpegArgs = ffmpegLocation ? ['--ffmpeg-location', ffmpegLocation] : [];
@@ -318,7 +346,7 @@ async function downloadSocialVideo(link, directory, maxBytes, primary, { name = 
             '--limit-rate', '4M',
             '--print', 'pre_process:HKTRPG_VIDEO %(duration)j %(is_live)j', '--no-simulate',
             '--match-filter', `!is_live & duration <=? ${MAX_DURATION}`, '--max-filesize', String(MAX_SOURCE_BYTES),
-            ...ffmpegArgs, '--format-sort', 'res:720', '--format', `${singleFormat}/${videoFormat}+${audioFormat}/${videoFormat}`,
+            ...ffmpegArgs, '--format-sort', 'res:720', '--format', formats.join('/'),
             '--merge-output-format', 'mp4', '--output', input, '--',
             primary?.watchId ? 'https://www.facebook.com/watch/?v=' + primary.watchId : link.url,
         ], { ...options, timeout: 45_000 });
@@ -340,15 +368,21 @@ async function downloadSocialVideo(link, directory, maxBytes, primary, { name = 
         throw new VideoRequestError(`來源影片為 ${(source.size / MIB).toFixed(1)} MiB，超過 ${MAX_SOURCE_BYTES / MIB} MiB 上限。請試較小的影片。`);
     }
     const { video, audio, duration } = await probeVideo(input, ffprobe, options);
-    const transcode = source.size + 65_536 > maxBytes || video.codec_name !== 'h264' || (audio && audio.codec_name !== 'aac');
+    const compatibleCodecs = video.codec_name === 'h264' && (!audio || audio.codec_name === 'aac');
+    const longClip = duration > MAX_TRANSCODE_DURATION;
+    if (longClip && (source.size > maxBytes || !compatibleCodecs)) {
+        const reasons = [];
+        if (source.size > maxBytes) reasons.push(`來源檔案 ${(source.size / MIB).toFixed(1)} MiB 超過附件上限 ${Number((maxBytes / MIB).toFixed(2))} MiB`);
+        if (!compatibleCodecs) reasons.push(`來源編碼（${[video.codec_name, audio?.codec_name].filter(Boolean).join('／')}）需要轉為 H.264／AAC`);
+        throw new VideoRequestError(`影片片長約 ${formatVideoDuration(duration)}，${reasons.join('，')}。Bot 只會為 ${MAX_TRANSCODE_DURATION / 60} 分鐘以內的影片轉檔。請試較小的 H.264 MP4 版本（如有聲音，需為 AAC）。`);
+    }
+    const transcode = !compatibleCodecs || source.size > maxBytes
+        || (duration <= SHORT_TRANSCODE_DURATION && source.size + 65_536 > maxBytes);
     let encoding = ['-c', 'copy'];
     if (transcode) {
         const [frames, seconds] = String(video.avg_frame_rate).split('/').map(Number);
         const frameRate = frames / seconds;
         const { width, height } = video;
-        if (duration > MAX_TRANSCODE_DURATION) {
-            throw new VideoRequestError(`這段影片需要轉檔，但片長約 ${formatVideoDuration(duration)}。轉檔上限為 ${formatVideoDuration(MAX_TRANSCODE_DURATION)}，${maxBytes / MIB} MiB 以下也需使用相容的 H.264／AAC 格式才能直接處理。`);
-        }
         if (!(width > 0 && height > 0 && width * height <= 1920 * 1080) || Math.max(width, height) > 1920) {
             throw new VideoRequestError('這段影片需要轉檔，但解像度不符合 1080p 或等效畫面大小的上限。請試較低解像度的版本。');
         }
@@ -360,11 +394,7 @@ async function downloadSocialVideo(link, directory, maxBytes, primary, { name = 
             error.code = 'SOCIAL_VIDEO_CAPACITY';
             throw error;
         }
-        encoding = [
-            '-vf', "scale='min(854,iw)':'min(854,ih)':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,fps=24",
-            '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '25', '-maxrate', '1400k', '-bufsize', '1400k',
-            '-threads:v', '1', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '96k', '-ac', '2',
-        ];
+        encoding = transcodeOptions(duration, maxBytes, audio, frameRate);
     }
     const args = [
         '-nostdin', '-v', 'error', '-max_alloc', String(64 * MIB), '-filter_threads', '1', '-threads', '1',
@@ -372,7 +402,8 @@ async function downloadSocialVideo(link, directory, maxBytes, primary, { name = 
         '-map', '0:v:0', '-map', '0:a:0?', ...encoding,
         '-movflags', '+faststart', '-fs', String(maxBytes), output,
     ];
-    const execution = runFile(ffmpeg, args, { ...options, timeout: transcode ? 30_000 : 10_000 });
+    const encodeTimeout = duration > SHORT_TRANSCODE_DURATION ? 90_000 : 30_000;
+    const execution = runFile(ffmpeg, args, { ...options, timeout: transcode ? encodeTimeout : 10_000 });
     if (transcode && execution.child?.pid) {
         try {
             setPriority(execution.child.pid, constants.priority.PRIORITY_BELOW_NORMAL);
@@ -382,7 +413,14 @@ async function downloadSocialVideo(link, directory, maxBytes, primary, { name = 
             throw error;
         }
     }
-    await execution;
+    try {
+        await execution;
+    } catch (error) {
+        if (transcode && error.killed && !signal?.aborted) {
+            throw new VideoRequestError(`轉檔在 ${encodeTimeout / 1000} 秒的處理時限內未能完成。請試較低解像度的版本。`);
+        }
+        throw error;
+    }
     const file = await stat(output);
     if (!file.isFile() || file.size === 0) throw new VideoRequestError('影片處理未能產生可上傳的檔案，請試另一段公開影片。');
     if (file.size > maxBytes) {
@@ -673,7 +711,7 @@ async function handleSocialVideo({
         } else if (primary?.kind === 'images') {
             attachments = await downloadPostImages(primary.urls, directory);
         } else {
-            attachments = [await downloadSocialVideo(post, directory, config.maxBytes, primary)];
+            attachments = [await downloadSocialVideo(post, directory, config.maxBytes, primary, { signal: AbortSignal.timeout(140_000) })];
         }
         stage = 'upload';
         await sendMedia({ attachments, url: link.url });

@@ -63,7 +63,8 @@ test('selects the highest compatible rendition whose video and audio together fi
           <Representation codecs="avc1.10" bandwidth="1" FBContentLength="5000000"><BaseURL>${small}</BaseURL></Representation>
         </AdaptationSet>
         <AdaptationSet contentType="audio">
-          <Representation codecs="mp4a.40.5" FBContentLength="600000"><BaseURL>${audio}</BaseURL></Representation>
+          <Representation codecs="mp4a.40.5" bandwidth="2" FBContentLength="26000000"><BaseURL>https://scontent.cdninstagram.com/hq.m4a</BaseURL></Representation>
+          <Representation codecs="mp4a.40.5" bandwidth="1" FBContentLength="600000"><BaseURL>${audio}</BaseURL></Representation>
         </AdaptationSet>
     </Period></MPD>`;
     jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(page({

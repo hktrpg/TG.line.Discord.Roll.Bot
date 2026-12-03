@@ -38,6 +38,7 @@ const videoAttachment = [{
 }];
 let sourceBytes;
 let videoDuration;
+let inputVideoMetadata;
 let outputVideoMetadata;
 let refund;
 let release;
@@ -63,10 +64,11 @@ beforeEach(() => {
     readFile.mockImplementation(file => Promise.resolve(file === '/proc/meminfo' ? 'MemAvailable: 1048576 kB' : 'max'));
     sourceBytes = 5;
     videoDuration = 10;
+    inputVideoMetadata = {};
     outputVideoMetadata = {};
     execFile.mockImplementation((command, args, options, callback) => {
         if (command === 'ffprobe') {
-            const metadata = args.at(-1).endsWith('social-video.mp4') ? outputVideoMetadata : {};
+            const metadata = args.at(-1).endsWith('social-video.mp4') ? outputVideoMetadata : inputVideoMetadata;
             callback(null, { stdout: JSON.stringify({
                 streams: [{ codec_type: 'video', codec_name: 'h264', width: 720, height: 1280, avg_frame_rate: '30/1', ...metadata }],
                 format: { duration: videoDuration },
@@ -854,6 +856,23 @@ test('uses the finished video pixel aspect ratio and orientation for Telegram di
     });
 });
 
+test.each([
+    ['Telegram', -100_123, 20 * 60, 30], ['Discord', '456', 30 * 60, 20],
+])('sends a complete long clip on %s using stream copy', async (platform, groupId, duration, limitMiB) => {
+    videoDuration = duration;
+    sourceBytes = limitMiB * 1024 * 1024 - 1024;
+    const request = telegram({ platform, groupId });
+    await handleSocialVideo(request);
+    const download = execFile.mock.calls.find(([tool]) => tool === 'yt-dlp')[1];
+    expect(download[download.indexOf('--match-filter') + 1]).toContain('1800');
+    const firstChoice = download[download.indexOf('--format') + 1].split('/')[0];
+    expect(firstChoice).toContain('[filesize<=' + limitMiB * 1024 * 1024 + ']');
+    const mux = execFile.mock.calls.find(([tool]) => tool === 'ffmpeg')[1];
+    expect(mux[mux.indexOf('-c') + 1]).toBe('copy');
+    expect(request.sendMedia).toHaveBeenCalledTimes(1);
+    expect(refund).not.toHaveBeenCalled();
+});
+
 test('compresses a short clip that exceeds the Discord cap and refunds a rejected upload', async () => {
     sourceBytes = 21 * 1024 * 1024;
     const request = telegram({ platform: 'Discord', groupId: '456', text: '.video https://www.facebook.com/reel/123' });
@@ -868,7 +887,7 @@ test('compresses a short clip that exceeds the Discord cap and refunds a rejecte
 });
 
 test.each([
-    ['811.456 NA', /13 分 32 秒.*5 分鐘上限/],
+    ['1801.456 NA', /30 分 2 秒.*30 分鐘上限/],
     ['NA true', /直播.*已錄製/],
 ])('explains rejection metadata from yt-dlp %s before checking for a source file', async (metadata, expected) => {
     execFile.mockImplementationOnce((_tool, _args, _options, callback) => {
@@ -885,12 +904,12 @@ test.each([
 });
 
 test('explains the clip-length limit when FFprobe discovers it after download', async () => {
-    videoDuration = 301;
+    videoDuration = 1801;
     const request = telegram({ text: '.video https://www.facebook.com/reel/123' });
 
     await handleSocialVideo(request);
 
-    expect(request.sendText).toHaveBeenCalledWith(expect.stringMatching(/5 分 1 秒.*5 分鐘上限/));
+    expect(request.sendText).toHaveBeenCalledWith(expect.stringMatching(/30 分 1 秒.*30 分鐘上限/));
     expect(request.sendMedia).not.toHaveBeenCalled();
     expect(refund).toHaveBeenCalledTimes(1);
 });
@@ -913,12 +932,36 @@ test.each([
 
 test('rejects an oversized long clip before encoding and refunds the upload quota', async () => {
     sourceBytes = 21 * 1024 * 1024;
-    videoDuration = 91;
+    videoDuration = 301;
     const request = telegram({ platform: 'Discord', groupId: '456', text: '.video https://www.facebook.com/reel/123' });
     await handleSocialVideo(request);
     expect(execFile).toHaveBeenCalledTimes(2);
     expect(request.sendMedia).not.toHaveBeenCalled();
-    expect(request.sendText).toHaveBeenCalledWith(expect.stringMatching(/1 分 31 秒.*1 分 30 秒.*20 MiB/));
+    expect(request.sendText).toHaveBeenCalledWith(expect.stringMatching(/5 分 1 秒.*21\.0 MiB.*20 MiB.*5 分鐘以內/));
+    expect(refund).toHaveBeenCalledTimes(1);
+});
+
+test('transcodes a five-minute clip at the Discord budget using one encoder thread', async () => {
+    videoDuration = 300;
+    sourceBytes = 21 * 1024 * 1024;
+    const request = telegram({ platform: 'Discord', groupId: '456' });
+    await handleSocialVideo(request);
+    const [, args, options] = execFile.mock.calls.find(([, flags]) => flags.includes('libx264'));
+    expect(args[args.indexOf('-b:v') + 1]).toBe('503k');
+    expect(args[args.indexOf('-threads:v') + 1]).toBe('1');
+    expect(options.timeout).toBe(90_000);
+    expect(request.sendMedia).toHaveBeenCalledTimes(1);
+    expect(refund).not.toHaveBeenCalled();
+});
+
+test('explains a long clip with an incompatible codec even when it fits the upload limit', async () => {
+    videoDuration = 1200;
+    inputVideoMetadata = { codec_name: 'hevc' };
+    const request = telegram();
+    await handleSocialVideo(request);
+    expect(request.sendText).toHaveBeenCalledWith(expect.stringMatching(/20 分 0 秒.*hevc.*H\.264.*5 分鐘以內/));
+    expect(execFile.mock.calls.some(([tool]) => tool === 'ffmpeg')).toBe(false);
+    expect(request.sendMedia).not.toHaveBeenCalled();
     expect(refund).toHaveBeenCalledTimes(1);
 });
 

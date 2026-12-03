@@ -186,7 +186,10 @@ function sessionCues(c, session) {
                 localField: 'media',
                 foreignField: '_id',
                 as: 'source',
-                pipeline: [{ $match: { state: { $ne: 'importing' } } }, { $project: { _id: 1 } }]
+                pipeline: [
+                    { $match: { state: { $nin: ['importing', 'discarding'] } } },
+                    { $project: { _id: 1 } }
+                ]
             }
         },
         { $match: { 'source.0': { $exists: true } } },
@@ -237,7 +240,7 @@ async function importUpload(c, session, name, speaker, input) {
             { $unset: 'afterImport' }
         ]);
         committed = true;
-        return { count:items.length, hasCaptions:items.some(item => item.state === 'caption') };
+        return { count: items.length, hasCaptions: items.some((item) => item.state === 'caption') };
     } catch (error) {
         if (items.length > 0) {
             const ids = items.map((x) => x._id);
@@ -253,15 +256,28 @@ async function importUpload(c, session, name, speaker, input) {
     }
 }
 async function prune(c, now = new Date()) {
-    for await (const row of c.media.find({ expires: { $lte: now }, state: { $ne: 'expired' } })) {
+    const eligible = {
+        expires: { $lte: now },
+        state: { $ne: 'expired' },
+        $nor: [{ state: { $in: ['preparing', 'working'] }, lease: { $gt: now } }]
+    };
+    for await (const row of c.media.find(eligible, { projection: { state: 1 } })) {
+        const staging = row.state === 'importing' || row.state === 'discarding';
+        const cleanupState = staging ? 'discarding' : 'purging';
+        // Claim before unlinking. A worker may have extended retention since the scan.
+        const claim = await c.media.updateOne(
+            { ...eligible, _id: row._id, state: row.state },
+            { $set: { state: cleanupState }, $unset: { token: '', lease: '' } }
+        );
+        if (!claim.matchedCount) continue;
         for (const ext of ['.source', '.flac', '.part'])
             await fsp.rm(location(row._id, ext), { force: true });
-        if (row.state === 'importing') {
+        if (staging) {
             await c.cues.deleteMany({ media: row._id });
-            await c.media.deleteOne({ _id: row._id, state: 'importing' });
+            await c.media.deleteOne({ _id: row._id, state: 'discarding' });
             continue;
         }
-        await c.media.updateOne({ _id: row._id, expires: { $lte: now } }, { $set: { state: 'expired' } });
+        await c.media.updateOne({ _id: row._id, state: 'purging' }, { $set: { state: 'expired' } });
     }
     // An interrupted upload may never acquire a database row.
     const root = mediaRoot();
@@ -270,11 +286,13 @@ async function prune(c, now = new Date()) {
         .catch((error) => (error.code === 'ENOENT' ? [] : Promise.reject(error)))) {
         if (!entry.isFile() || !/^[\da-f-]{36}\.(source|part|flac|ogg)$/.test(entry.name)) continue;
         const file = path.join(root, entry.name);
-        const stat = await fsp.stat(file);
-        if (stat.mtimeMs + WEEK > now.getTime()) continue;
+        const stat = await fsp.stat(file).catch((error) => {
+            if (error.code !== 'ENOENT') throw error;
+        });
+        if (!stat || stat.mtimeMs + WEEK > now.getTime()) continue;
         const id = entry.name.split('.')[0];
         if (
-            !(await c.media.findOne({ _id: id, expires: { $gt: now } })) &&
+            !(await c.media.findOne({ _id: id, state: { $ne: 'expired' } })) &&
             !(await c.music.findOne({ _id: id }))
         ) {
             await fsp.rm(file, { force: true });

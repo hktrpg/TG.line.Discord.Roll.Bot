@@ -130,16 +130,14 @@
         scene,
         groups = [],
         cues = [],
-        tracks = [],
         page = 0,
+        cueRequest = 0,
         version = 0,
         modalSave,
         filter = '全部',
         timer,
         search = '';
     let token = sessionStorage.getItem('journal-token') || localStorage.getItem('jwtToken');
-    const base = () => `/groups/${group._id}`;
-    const at = () => `${base()}/sessions/${scene._id}`;
     function notify(message) {
         clearTimeout(timer);
         const el = $('#message');
@@ -149,7 +147,8 @@
     }
     async function api(url, body, options = {}) {
         const headers = {};
-        if (token) headers.Authorization = 'Bearer ' + token;
+        const requestToken = token;
+        if (requestToken) headers.Authorization = 'Bearer ' + requestToken;
         let payload;
         if (body instanceof File) {
             headers['Content-Type'] = 'application/octet-stream';
@@ -165,7 +164,7 @@
             ...options
         });
         if (!response.ok) {
-            if (response.status === 401) {
+            if (response.status === 401 && requestToken === token) {
                 clearLogin();
                 loginPage();
             }
@@ -178,8 +177,14 @@
             : response.json();
     }
     function clearLogin() {
+        ++version;
         token = null;
         me = null;
+        group = null;
+        scene = null;
+        if (modal.open) modal.close();
+        app.removeAttribute('aria-busy');
+        app.inert = false;
         sessionStorage.removeItem('journal-token');
         localStorage.removeItem('jwtToken');
         $('#account').textContent = '';
@@ -229,7 +234,9 @@
     function dialog(title, fields, save, label = '儲存') {
         $('#dialog-title').textContent = title;
         $('#fields').innerHTML = fields;
-        $('#editor button[type=submit]').textContent = label;
+        const submit = $('#editor button[type=submit]');
+        submit.textContent = label;
+        submit.disabled = false;
         modalSave = save;
         modal.showModal();
     }
@@ -449,9 +456,9 @@
                 $('#tension-value').textContent = e.target.value + ' / 5';
             });
             $('#volume')?.addEventListener('change', (e) =>
-                callPlayer('volume', { volume: Number(e.target.value) }).catch((error) =>
-                    notify(error.message)
-                )
+                callPlayer(`/groups/${g._id}/sessions/${s._id}`, 'volume', {
+                    volume: Number(e.target.value)
+                }).catch((error) => notify(error.message))
             );
         }
         selectPane(location.hash.split('/')[5] || (s.live?.recording ? 'record' : 'recap'));
@@ -486,45 +493,56 @@
     }
     async function render() {
         const turn = ++version;
+        const route = location.hash.slice(1).split('/').filter(Boolean);
         app.setAttribute('aria-busy', 'true');
+        app.inert = true;
         try {
             const pub = /^\/campaigns\/share\/([^/]+)/.exec(location.pathname);
             if (pub) {
-                publicPage(await api('/public/' + encodeURIComponent(pub[1])));
+                const data = await api('/public/' + encodeURIComponent(pub[1]));
+                if (turn === version) publicPage(data);
                 return;
             }
             if (!token) {
                 loginPage();
                 return;
             }
-            if (!me) me = await api('/me');
+            const account = me || (await api('/me'));
+            if (turn !== version) return;
+            me = account;
             $('#account').innerHTML = button(me.name + ' · 登出', 'logout', '', 'mini');
-            const route = location.hash.slice(1).split('/').filter(Boolean);
             if (route[0] === 'join' && route[1]) {
                 const data = await api('/join', { code: route[1] });
-                location.hash = '/g/' + data.id;
+                if (turn === version) location.hash = '/g/' + data.id;
                 return;
             }
             if (route[0] !== 'g') {
-                groups = await api('/groups');
-                if (turn === version) home();
+                const shelfGroups = await api('/groups');
+                if (turn !== version) return;
+                groups = shelfGroups;
+                group = null;
+                scene = null;
+                home();
                 return;
             }
             const nextGroup = await api('/groups/' + encodeURIComponent(route[1]));
             if (turn !== version) return;
-            group = nextGroup;
             if (route[2] !== 's') {
+                group = nextGroup;
+                scene = null;
                 groupPage();
                 return;
             }
-            const prefix = base() + '/sessions/' + encodeURIComponent(route[3]);
-            if (scene?._id !== route[3]) page = 0;
+            const prefix = '/groups/' + nextGroup._id + '/sessions/' + encodeURIComponent(route[3]);
+            const nextPage = scene?._id === route[3] ? page : 0;
             const [nextScene, nextCues] = await Promise.all([
                 api(prefix),
-                api(prefix + '/cues?offset=' + page * 100)
+                api(prefix + '/cues?offset=' + nextPage * 100)
             ]);
             if (turn === version) {
+                group = nextGroup;
                 scene = nextScene;
+                page = nextPage;
                 cues = nextCues;
                 scenePage();
             }
@@ -535,11 +553,14 @@
                 notify(error.message);
             }
         } finally {
-            if (turn === version) app.setAttribute('aria-busy', 'false');
+            if (turn === version) {
+                app.setAttribute('aria-busy', 'false');
+                app.inert = false;
+            }
         }
     }
-    async function callPlayer(action, extra = {}) {
-        await api(at() + '/player', { action, ...extra });
+    async function callPlayer(sceneUrl, action, extra = {}) {
+        await api(sceneUrl + '/player', { action, ...extra });
         notify('播放指令已送出');
     }
     function listen(id, ms = 0) {
@@ -550,7 +571,11 @@
         audio.play().catch(() => notify('請按播放器開始回聽'));
     }
     async function action(name, id) {
-        const post = (path, data = {}) => api(at() + path, data);
+        const turn = version;
+        const groupId = group?._id;
+        const groupUrl = group && '/groups/' + groupId;
+        const sceneUrl = scene && groupUrl + '/sessions/' + scene._id;
+        const post = (path, data = {}) => api(sceneUrl + path, data);
         switch (name) {
             case 'reset-filter':
                 filter = '全部';
@@ -584,7 +609,7 @@
                     input('團名', 'name') + input('遊戲系統', 'system', '', false) + coverPicker(),
                     async (f) => {
                         const g = await api('/groups', Object.fromEntries(f));
-                        location.hash = '/g/' + g.id;
+                        if (turn === version) location.hash = '/g/' + g.id;
                     }
                 );
             case 'join':
@@ -593,7 +618,7 @@
                     input('邀請碼', 'code'),
                     async (f) => {
                         const g = await api('/join', { code: f.get('code').split('/').pop() });
-                        location.hash = '/g/' + g.id;
+                        if (turn === version) location.hash = '/g/' + g.id;
                     },
                     '加入'
                 );
@@ -606,10 +631,11 @@
                         select('狀態', 'status', ['進行中', '暫停', '完結'], group.status) +
                         checked('啟用公開展示頁', 'public', group.public),
                     async (f) =>
-                        api(base() + '/settings', { ...Object.fromEntries(f), public: f.has('public') })
+                        api(groupUrl + '/settings', { ...Object.fromEntries(f), public: f.has('public') })
                 );
             case 'invite': {
-                const { code } = await api(base() + '/invite', {});
+                const { code } = await api(groupUrl + '/invite', {});
+                if (turn !== version) return;
                 return dialog(
                     '邀請團員',
                     copyField(
@@ -632,13 +658,13 @@
                         area('團內角色簡介', 'bio') +
                         checked('允許 GM 公開這段角色簡介', 'canPublish'),
                     (f) =>
-                        api(base() + '/characters', {
+                        api(groupUrl + '/characters', {
                             ...Object.fromEntries(f),
                             canPublish: f.has('canPublish')
                         })
                 );
             case 'share-character':
-                await api(base() + '/characters/' + id + '/share', {
+                await api(groupUrl + '/characters/' + id + '/share', {
                     shared: !group.characters.find((c) => c._id === id).shared
                 });
                 return render();
@@ -650,7 +676,7 @@
                         area('團內角色簡介', 'bio', c.bio) +
                         checked('允許 GM 公開這段角色簡介', 'canPublish', c.canPublish),
                     (f) =>
-                        api(base() + '/characters/' + id + '/edit', {
+                        api(groupUrl + '/characters/' + id + '/edit', {
                             ...Object.fromEntries(f),
                             canPublish: f.has('canPublish')
                         })
@@ -669,15 +695,15 @@
                             .map((c) => checked('出席 · ' + c.name, 'attendees', false, c._id))
                             .join(''),
                     async (f) => {
-                        const s = await api(base() + '/sessions', {
+                        const s = await api(groupUrl + '/sessions', {
                             ...Object.fromEntries(f),
                             attendees: f.getAll('attendees')
                         });
-                        location.hash = '/g/' + group._id + '/s/' + s.id;
+                        if (turn === version) location.hash = '/g/' + groupId + '/s/' + s.id;
                     }
                 );
             case 'reschedule': {
-                const url = at() + '/schedule';
+                const url = sceneUrl + '/schedule';
                 const revision = scene.scheduleRevision;
                 return dialog(
                     '更改開團時間',
@@ -713,17 +739,25 @@
                         (scene.suggested && scene.suggested !== scene.draft
                             ? `<details><summary>模型建議稿</summary><p class="prose">${esc(scene.suggested)}</p></details>`
                             : '') +
-                        checked('發布給團員', 'publish') +
-                        checked('同時加入公開展示頁', 'public', scene.publicRecap),
+                        select(
+                            '儲存方式',
+                            'audience',
+                            [
+                                ['draft', '只儲存 GM 草稿'],
+                                ['members', '發布給團員'],
+                                ['public', '發布給團員並加入公開展示頁']
+                            ],
+                            'draft'
+                        ),
                     (f) =>
                         post('/recap', {
                             draft: f.get('draft'),
-                            publish: f.has('publish') || f.has('public'),
-                            public: f.has('public')
+                            publish: ['members', 'public'].includes(f.get('audience')),
+                            public: f.get('audience') === 'public'
                         })
                 );
             case 'unshare':
-                await post('/recap', { draft: scene.draft, unshare: true });
+                await post('/recap', { unshare: true });
                 return render();
             case 'note':
                 return dialog('私人筆記', area('只有你能閱讀', 'text', scene.note), (f) =>
@@ -731,6 +765,7 @@
                 );
             case 'pair': {
                 const { code } = await post('/pair');
+                if (turn !== version) return;
                 return dialog(
                     '配對 Discord',
                     copyField('在語音頻道使用（十分鐘內有效）', 'command', '/campaign bind code:' + code),
@@ -748,7 +783,7 @@
                         if (!f.has('consent')) throw new Error('請先確認發言者同意');
                         for (const file of f.getAll('file'))
                             await api(
-                                at() +
+                                sceneUrl +
                                     '/import?' +
                                     new URLSearchParams({ name: file.name, speaker: f.get('speaker') }),
                                 file
@@ -815,10 +850,15 @@
                 return;
             }
             case 'prev':
-            case 'next':
-                page += name === 'prev' ? -1 : 1;
-                cues = await api(at() + '/cues?offset=' + page * 100);
+            case 'next': {
+                const request = ++cueRequest;
+                const nextPage = page + (name === 'prev' ? -1 : 1);
+                const nextCues = await api(sceneUrl + '/cues?offset=' + nextPage * 100);
+                if (turn !== version || request !== cueRequest) return;
+                page = nextPage;
+                cues = nextCues;
                 return showCues();
+            }
             case 'scene-play':
             case 'match': {
                 const fields = Object.fromEntries(
@@ -827,9 +867,11 @@
                         app.querySelector('[name="' + k + '"]').value
                     ])
                 );
-                tracks = await api(base() + '/music?' + new URLSearchParams(fields));
+                const tracks = await api(groupUrl + '/music?' + new URLSearchParams(fields));
+                if (turn !== version) return;
                 if (name === 'scene-play' && tracks[0]?.exact) {
-                    await callPlayer('play', { track: tracks[0]._id });
+                    await callPlayer(sceneUrl, 'play', { track: tracks[0]._id });
+                    if (turn !== version) return;
                 }
                 $('#songs').innerHTML =
                     `<p class="sub">${tracks.some((t) => t.exact) ? '符合場景的曲目排在最前。' : '沒有完全相符的曲目，以下按接近程度排列。'}</p>` +
@@ -856,15 +898,15 @@
                         f.delete('file');
                         f.delete('rights');
                         f.set('name', file.name);
-                        await api(base() + '/music?' + new URLSearchParams(f), file);
+                        await api(groupUrl + '/music?' + new URLSearchParams(f), file);
                     }
                 );
             case 'play':
-                return callPlayer('play', { track: id });
+                return callPlayer(sceneUrl, 'play', { track: id });
             case 'pause':
             case 'resume':
             case 'stop':
-                return callPlayer(name);
+                return callPlayer(sceneUrl, name);
         }
     }
     document.addEventListener('click', async (e) => {
@@ -896,13 +938,17 @@
     $('#editor').addEventListener('submit', async (e) => {
         e.preventDefault();
         const b = e.submitter;
+        const save = modalSave;
+        const hash = location.hash;
         b.disabled = true;
         try {
-            await modalSave(new FormData(e.currentTarget));
+            await save(new FormData(e.currentTarget));
+            if (!modal.open || save !== modalSave) return;
             modal.close();
-            await render();
+            if (hash === location.hash) await render();
         } catch (error) {
             notify(error.message);
+            if (!modal.open || save !== modalSave) return;
             $('#fields .form-error')?.remove();
             const p = document.createElement('p');
             p.className = 'form-error';
@@ -910,7 +956,7 @@
             p.textContent = error.message;
             $('#fields').append(p);
         } finally {
-            b.disabled = false;
+            if (save === modalSave) b.disabled = false;
         }
     });
     document.querySelector('.skip').addEventListener('click', (e) => {
@@ -930,6 +976,9 @@
         selectPane(tabs[index].dataset.pane, true);
         tabs[index].focus();
     });
-    window.addEventListener('hashchange', render);
+    window.addEventListener('hashchange', () => {
+        if (modal.open) modal.close();
+        render();
+    });
     render();
 })();

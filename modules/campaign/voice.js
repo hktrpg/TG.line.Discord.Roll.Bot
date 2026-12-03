@@ -154,7 +154,7 @@ function runtime(getDb) {
         });
         state.listeners.set(id, { opus, track, stream });
         stream.on('data', (packet) => {
-            if (!state.recording || !state.listeners.has(id)) return;
+            if (!state.recording || state.listeners.get(id)?.stream !== stream) return;
             try {
                 track.append(Buffer.from(opus.decode(packet)), performance.now() - state.epoch);
             } catch {
@@ -164,7 +164,9 @@ function runtime(getDb) {
                     .catch(() => {});
             }
         });
-        stream.on('error', () => unsubscribe(state, id));
+        stream.on('error', () => {
+            if (state.listeners.get(id)?.stream === stream) unsubscribe(state, id);
+        });
     }
     async function playerCommand(s, cmd) {
         switch (cmd.action) {
@@ -362,7 +364,7 @@ function runtime(getDb) {
             check(s && !s.closing, 404, '目前沒有已連結的場次');
             let reply;
             switch (action) {
-                case 'record': {
+                case 'record':
                     check(
                         i.user.id === s.gm && i.member.voice.channelId === s.channel.id,
                         403,
@@ -381,29 +383,21 @@ function runtime(getDb) {
                     s.epoch = performance.now();
                     s.recording = true;
                     reply = '等待參與者逐一同意。';
-
                     break;
-                }
-                case 'consent': {
+                case 'consent':
                     check(s.recording, 409, '錄音尚未開始');
                     subscribe(s, i.member);
                     reply = '已開始收錄你的語音。';
-
                     break;
-                }
-                case 'withdraw': {
+                case 'withdraw':
                     unsubscribe(s, i.user.id);
                     reply = '已停止收錄你的語音。';
-
                     break;
-                }
-                case 'end': {
+                case 'end':
                     check(i.user.id === s.gm, 403, '請由已配對的 GM 結束場次');
                     await finish(s, '場次結束，已停止錄音與配樂。');
                     reply = '錄音已送回場次。';
-
                     break;
-                }
                 default:
                     reply = s.recording
                         ? '錄音中，已同意 ' + s.listeners.size + ' 人。'

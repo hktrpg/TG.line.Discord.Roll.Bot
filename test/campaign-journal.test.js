@@ -22,7 +22,7 @@ const { mount } = require('../modules/campaign/router');
 const { nextSessions } = require('../modules/campaign/schedule');
 const { parseCaptions, rankTracks, BUILTINS, WEEK, collections } = require('../modules/campaign/domain');
 const { importUpload, location, prune } = require('../modules/campaign/media');
-const { workOnce, queueTranscription, azure } = require('../modules/campaign/jobs');
+const { workOnce, queueTranscription, azure, summarize } = require('../modules/campaign/jobs');
 const { command, SpeakerTrack, runtime } = require('../modules/campaign/voice');
 
 jest.setTimeout(100_000);
@@ -210,6 +210,15 @@ describe('campaign HTTP and media worker integration', () => {
             title: '下一場',
             startTime: '19:30'
         });
+        expect(groupList.data[0].latest).toMatchObject({ title: '較遠' });
+        const empty = await request('gm', '/groups', { name: '新團' });
+        const shelf = await request('gm', '/groups');
+        expect(shelf.data.find((item) => item._id === empty.data.id)).toMatchObject({
+            latest: null,
+            next: null,
+            characters: []
+        });
+        expect(groupList.data).toHaveLength(1);
         await expect(request('outsider', '/groups')).resolves.toMatchObject({ data: [] });
         await c.campaigns.updateOne({ _id: g }, { $set: { status: '暫停' } });
         const paused = await request('player', '/groups');
@@ -294,7 +303,10 @@ describe('campaign HTTP and media worker integration', () => {
             { title: '第一夜', date: '2026-12-03', recap: '已找回車票' }
         ]);
         expect(JSON.stringify(shared.data)).not.toContain('秘密');
-        await request('gm', base + '/recap', { draft: '未揭露結局', unshare: true });
+        await request('gm', base + '/recap', { unshare: true });
+        await expect(request('gm', base)).resolves.toMatchObject({
+            data: { draft: '未揭露結局', published: '已找回車票', publicRecap: false }
+        });
         await expect(request(null, '/public/' + g)).resolves.toMatchObject({ data: { sessions: [] } });
     });
     test('imports subtitles with no speech charge, corrects a cue, generates a draft', async () => {
@@ -313,6 +325,146 @@ describe('campaign HTTP and media worker integration', () => {
         await workOnce(c, { summarize: async (lines) => lines[0].speaker + '拾起車票。' });
         await expect(request('gm', base)).resolves.toMatchObject({ data: { draft: '林拾起車票。' } });
         expect(await c.budget.countDocuments()).toBe(0);
+    });
+    const browserTest = process.env.JOURNAL_TEST_CHROME ? test : test.skip;
+    browserTest(
+        'saves edits privately and drops stale dialogs and music actions on navigation',
+        async () => {
+            const other = await request('gm', '/groups/' + g + '/sessions', {
+                title: '第二夜',
+                date: '2030-10-10'
+            });
+            const site = url.slice(0, -'/api'.length);
+            const secondHash = '#/g/' + g + '/s/' + other.data.id;
+            await c.campaigns.updateOne({ _id: g }, { $set: { public: true } });
+            await c.live.insertOne({
+                _id: 'test-voice',
+                session: s,
+                commands: [],
+                expires: new Date(Date.now() + WEEK)
+            });
+            const browser = await require('puppeteer-core').launch({
+                executablePath: process.env.JOURNAL_TEST_CHROME
+            });
+            try {
+                const tab = await browser.newPage();
+                const errors = [];
+                tab.on('pageerror', (error) => errors.push(error.message));
+                await tab.evaluateOnNewDocument(() => sessionStorage.setItem('journal-token', 'gm'));
+                const first = site + '#/g/' + g + '/s/' + s;
+                await tab.goto(first);
+                const edit = () => tab.locator('[data-act=edit-recap]').click();
+                const save = async () => {
+                    const response = tab.waitForResponse(
+                        (r) => r.url().endsWith('/recap') && r.status() === 204
+                    );
+                    await tab.click('#editor button[type=submit]');
+                    await response;
+                    await tab.waitForFunction(
+                        () =>
+                            !document.querySelector('dialog').open && !document.querySelector('#app').inert
+                    );
+                };
+                await edit();
+                await tab.type('[name=draft]', '已公布的回顧');
+                await tab.select('[name=audience]', 'public');
+                await save();
+                await edit();
+                expect(await tab.$eval('[name=audience]', (el) => el.value)).toBe('draft');
+                await tab.type('[name=draft]', '未揭露的線索');
+                await save();
+                const visitor = await browser.newPage();
+                await visitor.goto(site + '/share/' + g);
+                await visitor.waitForSelector('.public-recap');
+                expect(await visitor.$eval('.public-recap .prose', (el) => el.textContent)).toBe(
+                    '已公布的回顧'
+                );
+                await expect(request('player', base)).resolves.toMatchObject({
+                    data: { published: '已公布的回顧' }
+                });
+
+                await tab.click('[data-pane=notes]');
+                await tab.click('[data-act=note]');
+                await tab.type('[name=text]', '第一夜的草稿');
+                await tab.evaluate((hash) => {
+                    location.hash = hash;
+                }, secondHash);
+                await tab.waitForFunction(() => document.querySelector('h1')?.textContent === '第二夜');
+                expect(await tab.$eval('dialog', (el) => el.open)).toBe(false);
+                await expect(
+                    request('gm', '/groups/' + g + '/sessions/' + other.data.id)
+                ).resolves.toMatchObject({ data: { note: '' } });
+
+                await tab.goto(first + '/music');
+                await tab.waitForSelector('[data-act=scene-play]', { visible: true });
+                // Hold the result of the first session's track search until the second session is on screen.
+                const playerRequests = [];
+                tab.on('request', (req) => {
+                    if (req.url().endsWith('/player')) playerRequests.push(req.url());
+                });
+                await tab.evaluate(() => {
+                    const fetch = globalThis.fetch.bind(globalThis);
+                    globalThis.fetch = async (...args) => {
+                        const response = await fetch(...args);
+                        if (String(args[0]).includes('/music?')) {
+                            await new Promise((resolve) => {
+                                globalThis.releaseMusic = resolve;
+                            });
+                        }
+                        return response;
+                    };
+                });
+                await tab.click('[data-act=scene-play]');
+                await tab.waitForFunction(() => typeof globalThis.releaseMusic === 'function');
+                await tab.evaluate((hash) => {
+                    location.hash = hash;
+                }, secondHash);
+                await tab.waitForFunction(() => document.querySelector('h1')?.textContent === '第二夜');
+                await tab.evaluate(() => globalThis.releaseMusic());
+                await tab.waitForNetworkIdle();
+                expect(playerRequests).toEqual([]);
+                expect(errors).toEqual([]);
+            } finally {
+                await browser.close();
+            }
+        }
+    );
+    test('keeps a GM edit made while generating a new suggestion after an earlier failure', async () => {
+        await c.sessions.updateOne(
+            { _id: s },
+            { $set: { recapError: '上次失敗', autoRecapAt: new Date() } }
+        );
+        await workOnce(c, {
+            summarize: async () => {
+                await request('gm', base + '/recap', { draft: 'GM 校訂中的版本' });
+                return '$模型建議';
+            }
+        });
+        const session = await c.sessions.findOne({ _id: s });
+        expect(session).toMatchObject({
+            draft: 'GM 校訂中的版本',
+            suggested: '$模型建議',
+            recapState: 'done'
+        });
+        expect(session).not.toHaveProperty('recapError');
+    });
+    test('requires a dedicated recap key when changing providers', async () => {
+        await expect(
+            summarize([], {
+                OPENAI_SECRET_1: 'test',
+                CAMPAIGN_RECAP_MODEL: 'test-model',
+                OPENAI_BASEPATH: 'https://shared.example/v1',
+                CAMPAIGN_RECAP_BASE_URL: 'https://recaps.example/v1'
+            })
+        ).rejects.toMatchObject({ status: 503 });
+        await expect(
+            summarize([], {
+                OPENAI_SECRET_1: 'test',
+                CAMPAIGN_RECAP_MODEL: 'test-model',
+                OPENAI_BASEPATH: 'https://shared.example/v1',
+                CAMPAIGN_RECAP_BASE_URL: 'https://shared.example/recaps'
+            })
+        ).rejects.toMatchObject({ status: 409 });
     });
     test('handles a Craig-style archive, audio conversion, resumable work and seven-day expiry', async () => {
         const bytes = await fs.readFile(path.join(__dirname, 'fixtures/campaign/craig.zip'));
@@ -345,6 +497,60 @@ describe('campaign HTTP and media worker integration', () => {
         });
         expect(await c.cues.countDocuments({ session: s })).toBe(2);
         await expect(fs.stat(location(m._id, '.source'))).rejects.toMatchObject({ code: 'ENOENT' });
+    });
+    test('keeps leased and renewed recordings through pruning and finishes interrupted cleanup', async () => {
+        const now = new Date(),
+            old = new Date(+now - 2 * WEEK),
+            future = new Date(+now + WEEK);
+        const active = randomUUID(),
+            renewed = randomUUID(),
+            staged = randomUUID();
+        const finished = randomUUID();
+        await c.media.insertMany([
+            { _id: active, state: 'working', expires: old, lease: future },
+            { _id: renewed, state: 'ready', expires: old },
+            { _id: staged, state: 'discarding', afterImport: 'caption', expires: old },
+            { _id: finished, state: 'purging', expires: old }
+        ]);
+        await c.cues.insertMany([
+            { _id: randomUUID(), media: staged, session: s, text: '未完成的匯入' },
+            { _id: randomUUID(), media: finished, session: s, text: '已完成的字幕' }
+        ]);
+        const transcript = await request('gm', base + '/cues');
+        expect(transcript.data.map((cue) => cue.text)).toEqual(['已完成的字幕']);
+        await fs.mkdir(path.dirname(location(active, '.flac')), { recursive: true });
+        for (const id of [active, renewed]) {
+            const file = location(id, '.flac');
+            await fs.writeFile(file, 'test audio');
+            await fs.utimes(file, old, old);
+        }
+        const update = c.media.updateOne.bind(c.media);
+        const hook = jest.spyOn(c.media, 'updateOne').mockImplementation(async (filter, ...args) => {
+            if (filter._id === renewed) {
+                await update({ _id: renewed }, { $set: { expires: future } });
+            }
+            return update(filter, ...args);
+        });
+        try {
+            await prune(c, now);
+        } finally {
+            hook.mockRestore();
+        }
+        await expect(c.media.findOne({ _id: active })).resolves.toMatchObject({ state: 'working' });
+        await expect(c.media.findOne({ _id: renewed })).resolves.toMatchObject({
+            state: 'ready',
+            expires: future
+        });
+        for (const id of [active, renewed]) {
+            await expect(fs.readFile(location(id, '.flac'), 'utf8')).resolves.toBe('test audio');
+        }
+        expect(await c.media.countDocuments({ _id: staged })).toBe(0);
+        expect(await c.cues.countDocuments({ media: staged })).toBe(0);
+        await prune(c, new Date(+future + 1));
+        expect(await c.media.countDocuments({ state: 'expired' })).toBe(3);
+        for (const id of [active, renewed]) {
+            await expect(fs.stat(location(id, '.flac'))).rejects.toMatchObject({ code: 'ENOENT' });
+        }
     });
     test('preserves the shared budget under concurrent submissions and blocks unlisted campaigns', async () => {
         const ids = [randomUUID(), randomUUID()];
@@ -517,13 +723,18 @@ describe('campaign HTTP and media worker integration', () => {
             expect(live.playing).toBe('footsteps');
             expect(connection.receiver.subscribe.mock.calls.map((x) => x[0])).toEqual(['first', 'late']);
             await interact('first', 'withdraw');
-            expect(streams.get('first').destroyed).toBe(true);
+            const oldStream = streams.get('first');
+            expect(oldStream.destroyed).toBe(true);
+            await interact('first', 'consent');
+            oldStream.emit('error', new Error('old stream closed'));
+            expect(streams.get('first').destroyed).toBe(false);
+            streams.get('first').write(encoded);
             streams.get('late').write(encoded);
             connection.emit(voice.VoiceConnectionStatus.Disconnected);
             await controller.shutdown();
             expect(await c.live.countDocuments()).toBe(0);
             const files = await c.media.find({ session: s }).toArray();
-            expect(files.map((x) => x.speaker).sort()).toEqual(['first', 'late']);
+            expect(files.map((x) => x.speaker).sort()).toEqual(['first', 'first', 'late']);
             for (const file of files) {
                 const bytes = await fs.readFile(location(file._id, '.source'));
                 expect(bytes.toString('ascii', 0, 4)).toBe('RIFF');

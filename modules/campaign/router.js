@@ -104,13 +104,43 @@ function mount(app, { getDb, identify, cards, rateLimit }) {
     api.get(
         '/groups',
         wrap(async (req, res) => {
-            const groups = await req.c.campaigns.find({ members: req.uid }).sort({ created: -1 }).toArray();
+            const groups = await req.c.campaigns
+                .aggregate([
+                    { $match: { members: req.uid } },
+                    { $sort: { created: -1 } },
+                    {
+                        $lookup: {
+                            from: req.c.sessions.collectionName,
+                            localField: '_id',
+                            foreignField: 'campaign',
+                            pipeline: [
+                                { $sort: { date: -1, startTime: -1, _id: 1 } },
+                                { $limit: 1 },
+                                { $project: { date: 1, title: 1, startTime: 1 } }
+                            ],
+                            as: 'latest'
+                        }
+                    },
+                    {
+                        $project: {
+                            name: 1,
+                            system: 1,
+                            cover: 1,
+                            status: 1,
+                            owner: 1,
+                            'characters.owner': 1,
+                            'characters.name': 1,
+                            latest: 1
+                        }
+                    }
+                ])
+                .toArray();
             const next = await nextSessions(
                 req.c.sessions,
                 groups.filter((g) => g.status === '進行中').map((g) => g._id)
             );
-            const result = await Promise.all(
-                groups.map(async (g) => ({
+            res.json(
+                groups.map((g) => ({
                     _id: g._id,
                     name: g.name,
                     system: g.system,
@@ -119,14 +149,9 @@ function mount(app, { getDb, identify, cards, rateLimit }) {
                     gm: g.owner === req.uid,
                     next: next.get(g._id) || null,
                     characters: g.characters.filter((c) => c.owner === req.uid).map((c) => c.name),
-                    latest: await req.c.sessions
-                        .find({ campaign: g._id }, { projection: { date: 1, title: 1, startTime: 1 } })
-                        .sort({ date: -1, startTime: -1, _id: 1 })
-                        .limit(1)
-                        .next()
+                    latest: g.latest[0] || null
                 }))
             );
-            res.json(result);
         })
     );
     api.post(
@@ -358,7 +383,7 @@ function mount(app, { getDb, identify, cards, rateLimit }) {
                 req.c.notes.findOne({ _id: id + ':' + req.uid }),
                 req.c.media
                     .find(
-                        { session: id, state: { $ne: 'importing' } },
+                        { session: id, state: { $nin: ['importing', 'discarding', 'purging'] } },
                         {
                             projection: {
                                 name: 1,
@@ -453,14 +478,14 @@ function mount(app, { getDb, identify, cards, rateLimit }) {
         base + '/recap',
         wrap(async (req, res) => {
             gm(req);
-            const draft = field(req.body.draft, 60_000, false);
-            const edit = { draft };
-            if (req.body.publish === true)
-                Object.assign(edit, { published: draft, publicRecap: req.body.public === true });
             if (req.body.unshare === true) {
                 await req.c.sessions.updateOne({ _id: req.scene._id }, { $set: { publicRecap: false } });
                 return res.sendStatus(204);
             }
+            const draft = field(req.body.draft, 60_000, false);
+            const edit = { draft };
+            if (req.body.publish === true)
+                Object.assign(edit, { published: draft, publicRecap: req.body.public === true });
             await req.c.sessions.updateOne({ _id: req.scene._id }, { $set: edit });
             res.sendStatus(204);
         })

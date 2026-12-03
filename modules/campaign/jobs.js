@@ -104,9 +104,18 @@ async function summarize(cues, env = process.env) {
     const key = env.CAMPAIGN_RECAP_KEY || env.OPENAI_SECRET_1;
     const model = env.CAMPAIGN_RECAP_MODEL || env.AI_MODEL_LOW_NAME_1 || env.AI_MODEL_LOW_NAME;
     check(key && model, 503, '劇情回顧模型尚未設定');
+    const sharedBase =
+        env.OPENAI_BASEPATH_01_10 ||
+        env.OPENAI_BASEPATH ||
+        env.OPENAI_BASE_URL ||
+        'https://api.openai.com/v1';
+    const baseURL = env.CAMPAIGN_RECAP_BASE_URL || sharedBase;
+    if (env.CAMPAIGN_RECAP_BASE_URL && !env.CAMPAIGN_RECAP_KEY) {
+        check(new URL(baseURL).origin === new URL(sharedBase).origin, 503, '自訂回顧服務需要專用金鑰');
+    }
     const api = new OpenAI({
         apiKey: key,
-        baseURL: env.CAMPAIGN_RECAP_BASE_URL || env.OPENAI_BASEPATH_01_10 || env.OPENAI_BASEPATH,
+        baseURL,
         maxRetries: 0,
         timeout: 90_000
     });
@@ -242,7 +251,7 @@ async function workOnce(c, adapters = {}) {
                 { autoRecapAt: { $lte: now }, recapState: { $ne: 'writing' } }
             ]
         },
-        { $set: { recapState: 'writing', token, lease }, $unset: { autoRecapAt: '' } },
+        { $set: { recapState: 'writing', token, lease }, $unset: { autoRecapAt: '', recapError: '' } },
         { returnDocument: 'before' }
     );
     if (!session) return false;
@@ -267,8 +276,16 @@ async function workOnce(c, adapters = {}) {
         const cues = await sessionCues(c, session._id).toArray();
         const draft = await (adapters.summarize || summarize)(cues);
         // Preserve human edits made during generation; the suggestion is always available separately.
-        await c.sessions.updateOne({ ...match, draft: '' }, { $set: { draft } });
-        await c.sessions.updateOne(match, { $set: { suggested: draft, recapState: 'done' } });
+        const suggestion = { $literal: draft };
+        await c.sessions.updateOne(match, [
+            {
+                $set: {
+                    draft: { $cond: [{ $eq: [{ $ifNull: ['$draft', ''] }, ''] }, suggestion, '$draft'] },
+                    suggested: suggestion,
+                    recapState: 'done'
+                }
+            }
+        ]);
     } catch (error) {
         await c.sessions.updateOne(
             { _id: session._id, token },

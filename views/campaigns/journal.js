@@ -3,6 +3,44 @@
     const $ = (s) => document.querySelector(s);
     const app = $('#app'),
         modal = $('#modal');
+    const illustrationRanges = { all: [1, 100], general: [1, 34], coc: [35, 67], dnd: [68, 100] };
+    const visitArtwork = new Map();
+    const remainingArtwork = new Map();
+
+    function campaignGenre(system) {
+        const name = String(system ?? '')
+            .normalize('NFKC')
+            .toLowerCase();
+        if (/\bcoc(?=\d|\b)|call\s+of\s+cthulhu|克[蘇苏][魯鲁]/u.test(name)) return 'coc';
+        if (/\bd\s*(?:&|n)\s*d(?=\d|\b)|dungeons?\s*(?:&|and)\s*dragons?|[龍龙][與与]地下城/u.test(name))
+            return 'dnd';
+        return 'general';
+    }
+
+    function artworkFor(collection, genre, key) {
+        const cacheKey = [collection, genre, key].join(':');
+        if (visitArtwork.has(cacheKey)) return visitArtwork.get(cacheKey);
+        const storageKey = 'journal-last-' + collection + '-' + genre;
+        let pool = remainingArtwork.get(storageKey);
+        if (!pool?.length) {
+            const [first, last] = illustrationRanges[genre];
+            pool = Array.from({ length: last - first + 1 }, (_, i) => first + i);
+            remainingArtwork.set(storageKey, pool);
+        }
+        const previous = Number(sessionStorage.getItem(storageKey));
+        const choices = pool.length === 1 ? pool : pool.filter((id) => id !== previous);
+        const id = choices[Math.floor(Math.random() * choices.length)];
+        pool.splice(pool.indexOf(id), 1);
+        sessionStorage.setItem(storageKey, String(id));
+        const url = `/campaigns/assets/${collection}/${String(id).padStart(3, '0')}.webp`;
+        visitArtwork.set(cacheKey, url);
+        return url;
+    }
+
+    document.documentElement.style.setProperty(
+        '--journal-illustration',
+        `url("${artworkFor('illustrations', 'all', 'journal')}")`
+    );
     const esc = (v) =>
         String(v ?? '').replaceAll(
             /[&<>"']/g,
@@ -42,10 +80,22 @@
     }
     const statusTag = (status) =>
         `<span class="tag ${status === '進行中' ? 'active' : ''}">${esc(status)}</span>`;
-    function hero(title, subtitle, cover, actions = '') {
-        const groupCover = cover !== undefined;
+    function hero(title, details, campaign, actions = '') {
+        const groupCover = Boolean(campaign);
+        const cover = campaign?.cover;
+        if (campaign) {
+            const banner = artworkFor(
+                'illustrations',
+                campaignGenre(campaign.system),
+                campaign._id || location.pathname
+            );
+            document.documentElement.style.setProperty('--campaign-illustration', `url("${banner}")`);
+        }
         return `<section class="hero ${groupCover ? 'bound theme-' + coverClass(cover) : 'landscape'}">
-        <div class="intro"><h1>${esc(title)}</h1>${subtitle ? `<p>${esc(subtitle)}</p>` : ''}
+        <div class="intro"><h1>${esc(title)}</h1><p class="hero-meta">${details
+            .filter(Boolean)
+            .map((item) => `<span>${esc(item)}</span>`)
+            .join('')}</p>
         ${actions ? `<div class="actions">${actions}</div>` : ''}</div>
         ${groupCover ? `<div class="book-art" aria-hidden="true"><div class="plate">${art(cover)}</div></div>` : ''}</section>`;
     }
@@ -180,9 +230,10 @@
     function card(g) {
         const link = '#/g/' + encodeURIComponent(g._id);
         const last = g.latest;
+        const poster = artworkFor('posters', campaignGenre(g.system), g._id);
         return `<article class="card theme-${coverClass(g.cover)}">
-            <a class="folio-cover" href="${link}" aria-label="${esc(g.name)}"><span class="cover-role">${g.gm ? '主持人' : '玩家'}</span>
-                <span class="cover-system">${esc(g.system)}</span><span class="plate">${art(g.cover)}</span></a>
+            <a class="folio-cover" href="${link}" aria-label="${esc(g.name)}"><img class="campaign-poster" width="800" height="1200" src="${poster}" alt="" loading="lazy" decoding="async">
+                <span class="cover-role">${g.gm ? '主持人' : '玩家'}</span><span class="cover-system">${esc(g.system)}</span></a>
             <div class="card-body">${statusTag(g.status)}<h3><a href="${link}">${esc(g.name)}</a></h3>
             ${g.characters.length > 0 ? `<p class="sub">${esc(g.characters.join('、'))}</p>` : ''}</div>
             ${
@@ -212,7 +263,7 @@
         app.innerHTML =
             hero(
                 '我的團',
-                groups.length > 0 ? `${groups.length} 個團誌　·　${active} 個進行中` : '',
+                groups.length > 0 ? [`${groups.length} 個團誌`, `${active} 個進行中`] : [],
                 undefined,
                 button('＋ 建立新團', 'new-group', '', 'primary') + button('加入團', 'join')
             ) +
@@ -251,8 +302,8 @@
             `<nav class="crumb" aria-label="目前位置"><a href="#/">我的團</a><i>／</i>${esc(g.name)}</nav>` +
             hero(
                 g.name,
-                [g.system, g.status].filter(Boolean).join('　·　'),
-                g.cover,
+                [g.system, g.status],
+                g,
                 g.gm
                     ? button('＋ 新增場次', 'new-session', '', 'primary') + button('邀請團員', 'invite')
                     : ''
@@ -265,7 +316,7 @@
     }
     function publicPage(g) {
         app.innerHTML =
-            hero(g.name, [g.system, g.status].filter(Boolean).join('　·　'), g.cover) +
+            hero(g.name, [g.system, g.status], g) +
             `<div class="cols"><section>${sectionHead('公開團錄')}${g.sessions.map((s) => `<article class="panel public-recap"><time>${dateText(s.date)}</time><h3>${esc(s.title)}</h3><p class="prose">${esc(s.recap)}</p></article>`).join('') || '<div class="empty">尚無公開回顧。</div>'}</section>
             <aside>${sectionHead('登場角色')}<div class="panel cast">${g.characters.map((c) => characterView(c, {})).join('') || '<p>尚無公開角色。</p>'}</div></aside></div>`;
     }

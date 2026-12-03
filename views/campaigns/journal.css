@@ -260,8 +260,8 @@ footer i {
 }
 .landscape {
     background-image:
-        linear-gradient(90deg, rgba(10, 37, 26, 0.89), rgba(10, 37, 26, 0.57) 35%, rgba(10, 37, 26, 0) 67%),
-        url('/campaigns/assets/mountain-pass.webp');
+        linear-gradient(90deg, rgba(16, 17, 19, 0.82), rgba(16, 17, 19, 0.46) 35%, transparent 67%),
+        var(--journal-illustration, url('/campaigns/assets/mountain-pass.webp'));
     background-position:
         center,
         center 43%;
@@ -296,6 +296,18 @@ footer i {
 }
 .hero .actions {
     margin-top: 22px;
+}
+.hero-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 0.55em;
+}
+.hero-meta:empty {
+    display: none;
+}
+.hero-meta span + span::before {
+    content: '·';
+    margin-right: 0.55em;
 }
 .hero .actions button {
     background: #16372bd9;
@@ -384,7 +396,7 @@ footer i {
 }
 .grid {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
     gap: 20px;
 }
 .theme-atlas {
@@ -424,7 +436,7 @@ footer i {
     color: #fff8dd;
 }
 .folio-cover {
-    min-height: 154px;
+    aspect-ratio: 2 / 3;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
@@ -436,8 +448,23 @@ footer i {
     isolation: isolate;
     overflow: hidden;
 }
-.folio-cover::before,
-.book-art::before {
+.campaign-poster {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    z-index: -2;
+}
+.folio-cover::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(0deg, #0c0e15d9, transparent 30%);
+    pointer-events: none;
+}
+.folio-cover::before {
     content: '';
     position: absolute;
     inset: 8px;
@@ -449,13 +476,13 @@ footer i {
 .cover-system {
     position: relative;
     z-index: 2;
-    max-width: 54%;
+    max-width: 100%;
     overflow-wrap: anywhere;
 }
 .cover-role {
     color: #fff4d8;
     font-size: 0.76rem;
-    background: #10261f55;
+    background: var(--cover);
     padding: 2px 8px;
     border-radius: 3px;
 }
@@ -465,11 +492,7 @@ footer i {
     text-shadow: 0 1px 5px #17291b;
 }
 .plate {
-    position: absolute;
-    right: 10%;
-    top: 18px;
-    width: 32%;
-    max-width: 132px;
+    width: 100%;
     aspect-ratio: 0.59;
     transform: rotate(8deg);
     border: 3px solid #e9d9b1;
@@ -580,30 +603,22 @@ footer i {
 }
 .bound {
     min-height: 210px;
+    background-image:
+        linear-gradient(90deg, #101113ce, #10111364 44%, transparent 76%),
+        var(--campaign-illustration, url('/campaigns/assets/mountain-pass.webp'));
+    background-size: cover;
+    background-position:
+        center,
+        center 50%;
 }
 .bound .intro {
     max-width: 76%;
 }
 .book-art {
     position: absolute;
-    overflow: hidden;
-    right: 0;
-    top: 0;
-    bottom: 0;
-    width: 28%;
-    background: linear-gradient(120deg, transparent, #ffffff0e);
-}
-.book-art::before {
-    inset: 22px 25px;
-    border-style: double;
-    border-width: 3px;
-    border-radius: 90% 90% 0 0;
-}
-.book-art .plate {
-    right: 25%;
-    top: 16%;
-    width: 47%;
-    max-width: 142px;
+    top: 20px;
+    right: clamp(20px, 3vw, 36px);
+    width: clamp(42px, 5vw, 68px);
 }
 .cols {
     display: grid;
@@ -1094,37 +1109,36 @@ summary {
     }
     .hero.landscape {
         background-image:
-            linear-gradient(90deg, #0b241ade, #0b241a79 68%, transparent),
-            url('/campaigns/assets/mountain-pass.webp');
+            linear-gradient(90deg, #101113d9, #10111370 68%, transparent),
+            var(--journal-illustration, url('/campaigns/assets/mountain-pass.webp'));
     }
     .bound {
         min-height: 190px;
+        background-position:
+            center,
+            66% center;
     }
     .bound .intro {
         max-width: 72%;
     }
-    .book-art {
-        width: 30%;
-    }
-    .book-art .plate {
-        right: 1%;
-        width: 78%;
-        top: 20%;
-    }
-    .book-art::before {
-        inset: 12px 8px;
-    }
-    .grid,
     .cols,
     .scene-layout,
     .signin {
         grid-template-columns: 1fr;
     }
     .grid {
-        gap: 15px;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
     }
     .folio-cover {
-        min-height: 143px;
+        padding: 13px;
+    }
+    .card-body,
+    .card-foot {
+        padding: 10px 12px;
+    }
+    .card h3 {
+        font-size: 1.2rem;
     }
     .sectionhead {
         gap: 8px;

@@ -16,6 +16,7 @@ jest.mock('@discordjs/voice', () => ({
 const express = require('express');
 const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
+const sharp = require('sharp');
 const voice = require('@discordjs/voice');
 const { mount } = require('../modules/campaign/router');
 const { parseCaptions, rankTracks, BUILTINS, WEEK, collections } = require('../modules/campaign/domain');
@@ -24,6 +25,28 @@ const { workOnce, queueTranscription, azure } = require('../modules/campaign/job
 const { command, SpeakerTrack, runtime } = require('../modules/campaign/voice');
 
 jest.setTimeout(100_000);
+
+describe('campaign artwork', () => {
+    test.each([
+        ['illustrations', 1280, 640],
+        ['posters', 800, 1200]
+    ])(
+        '%s includes a correctly sized WebP for every selectable number',
+        async (collection, width, height) => {
+            const dir = path.join(__dirname, '../views/campaigns', collection);
+            const expected = Array.from(
+                { length: 100 },
+                (_, i) => String(i + 1).padStart(3, '0') + '.webp'
+            );
+            const names = await fs.readdir(dir);
+            expect(names.filter((name) => name.endsWith('.webp')).sort()).toEqual(expected);
+            for (const name of expected) {
+                const metadata = await sharp(path.join(dir, name)).metadata();
+                expect(metadata).toMatchObject({ format: 'webp', width, height });
+            }
+        }
+    );
+});
 
 describe('Discord audio and scene selection', () => {
     test('keeps late arrivals and quiet gaps on the same session clock', () => {

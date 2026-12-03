@@ -158,6 +158,45 @@ test.each([
     expect(findSocialVideoLink(url)).toBeNull();
 });
 
+const youtubeWatch = 'https://www.youtube.com/watch?v=xG_8bHdj-ro';
+
+test.each([
+    youtubeWatch,
+    String.raw`https\://www\.youtube.com/watch?v=xG_8bHdj-ro`,
+    'https://m.youtube.com/watch?list=PLdemo&v=xG_8bHdj-ro&t=15',
+    'https://youtu.be/xG_8bHdj-ro?si=demo',
+    'https://www.youtube.com/shorts/xG_8bHdj-ro',
+])('canonicalizes a single YouTube video in text and message entities: %s', url => {
+    const expected = { url: youtubeWatch, extractor: 'youtube' };
+    expect(findSocialVideoLink('.video ' + url)).toMatchObject(expected);
+    expect(findSocialVideoLink('', [url])).toMatchObject(expected);
+});
+
+test.each([
+    'https://www.youtube.com/playlist?list=PLdemo', 'https://www.youtube.com/@creator',
+    'https://www.youtube.com/watch?v=invalid', 'https://youtu.be/xG_8bHdj-ro/other',
+    'https://youtube.com.example.org/watch?v=xG_8bHdj-ro', 'http://youtu.be/xG_8bHdj-ro',
+])('ignores unsupported YouTube routes: %s', url => {
+    expect(findSocialVideoLink(url)).toBeNull();
+});
+
+test.each([['Telegram', -100_123], ['Discord', '456']])('%s sends one YouTube video only on explicit request', async (platform, groupId) => {
+    process.env.SOCIAL_VIDEO_ENABLED = 'true';
+    const request = telegram({ platform, groupId, text: youtubeWatch, deleteCommand: jest.fn() });
+    await handleSocialVideo(request);
+    expect(execFile).not.toHaveBeenCalled();
+    request.text = '.video';
+    request.getRepliedMessage = async () => ({ text: youtubeWatch });
+    await handleSocialVideo(request);
+    expect(request.sendMedia).toHaveBeenCalledWith({ attachments: videoAttachment, url: youtubeWatch });
+    expect(request.deleteCommand).toHaveBeenCalledTimes(1);
+    const args = execFile.mock.calls.find(([command]) => command === 'yt-dlp')[1];
+    expect(args[args.indexOf('--use-extractors') + 1]).toBe('youtube');
+    expect(args).toContain('--no-playlist');
+    expect(args[args.indexOf('--js-runtimes') + 1]).toBe('node:' + process.execPath);
+    expect(args.at(-1)).toBe(youtubeWatch);
+});
+
 test('requires an enabled group and a VIP match before using the downloader', async () => {
     const disabledGroup = telegram({ groupId: -100_999 });
     await handleSocialVideo(disabledGroup);
@@ -896,11 +935,11 @@ test.each([
     expect(refund).not.toHaveBeenCalled();
 });
 
-test('prefers a compatible video and audio pair fitting the combined Discord budget', async () => {
+test.each([['v8', 'a1'], ['133', '140']])('selects compatible tracks %s and %s within the combined Discord budget', async (videoId, audioId) => {
     const mib = 1024 * 1024;
     sourceFormats = [
-        { format_id: 'a1', ext: 'm4a', acodec: 'mp4a', vcodec: 'none', filesize: mib },
-        { format_id: 'v8', ext: 'mp4', acodec: 'none', vcodec: 'avc1', filesize_approx: 8 * mib },
+        { format_id: audioId, ext: 'm4a', acodec: 'mp4a', vcodec: 'none', filesize: mib },
+        { format_id: videoId, ext: 'mp4', acodec: 'none', vcodec: 'avc1', filesize_approx: 8 * mib },
         { format_id: 'v19', ext: 'mp4', acodec: 'none', vcodec: 'avc1', filesize: 19.5 * mib },
         { format_id: 'both', ext: 'mp4', acodec: 'mp4a', vcodec: 'avc1', filesize: 24 * mib },
     ].map(f => ({ ...f, protocol: 'https' }));
@@ -909,8 +948,20 @@ test('prefers a compatible video and audio pair fitting the combined Discord bud
     await handleSocialVideo(request);
     const args = execFile.mock.calls.find(([, a]) => a.includes('--load-info-json'))[1];
     const choices = args[args.indexOf('--format') + 1].split('/');
-    expect(choices[2]).toBe('bv[format_id=v8]+ba[format_id=a1]');
+    expect(choices[2]).toBe(`bv[format_id='${videoId}']+ba[format_id='${audioId}']`);
     expect(request.sendMedia).toHaveBeenCalledTimes(1);
+});
+
+test('allows space for MP4 muxing when selecting YouTube audio for Discord', async () => {
+    sourceFormats = [
+        { format_id: '139', ext: 'm4a', acodec: 'mp4a', vcodec: 'none', filesize: 3_878_227 },
+        { format_id: '140', ext: 'm4a', acodec: 'mp4a', vcodec: 'none', filesize: 10_290_272 },
+        { format_id: '133', ext: 'mp4', acodec: 'none', vcodec: 'avc1', filesize: 10_499_934 },
+    ].map(f => ({ ...f, protocol: 'https' }));
+    const request = telegram({ platform: 'Discord', groupId: '456', text: '.video ' + youtubeWatch });
+    await handleSocialVideo(request);
+    const args = execFile.mock.calls.find(([, a]) => a.includes('--load-info-json'))[1];
+    expect(args[args.indexOf('--format') + 1].split('/')[2]).toBe("bv[format_id='133']+ba[format_id='139']");
 });
 
 test('compresses a short clip that exceeds the Discord cap and refunds a rejected upload', async () => {
@@ -971,6 +1022,24 @@ test.each([
 
     expect(request.sendText).toHaveBeenCalledWith(expect.stringMatching(expected));
     expect(request.sendText.mock.calls[0][0]).not.toContain(error.message);
+    expect(refund).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+    ['Private video', /設為私人/],
+    ['Sign in to confirm your age', /驗證年齡/],
+    ['Sign in to confirm you’re not a bot', /真人驗證/],
+    ['The uploader has not made this video available in your country. This video is not available in your country.', /限制播放地區/],
+    ['This video has been removed by the uploader', /已被移除/],
+])('explains a YouTube restriction and refunds the request (%s)', async (detail, expected) => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    execFile.mockImplementationOnce((_tool, _args, _options, callback) => {
+        callback(Object.assign(new Error('Download failed'), { code: 1, stderr: 'ERROR: [youtube] xG_8bHdj-ro: ' + detail }));
+    });
+    const request = telegram({ text: '.video ' + youtubeWatch });
+    await handleSocialVideo(request);
+    expect(request.sendText).toHaveBeenCalledWith(expect.stringMatching(expected));
+    expect(request.sendMedia).not.toHaveBeenCalled();
     expect(refund).toHaveBeenCalledTimes(1);
 });
 

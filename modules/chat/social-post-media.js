@@ -346,6 +346,7 @@ async function readPrimaryMedia(link, maxBytes = 20 * MIB) {
     if (link.extractor === 'reddit') return readRedditMedia(original, maxBytes);
     const threads = link.extractor === 'threads';
     const instagram = link.extractor === 'instagram.*';
+    if (!threads && !instagram && link.extractor !== 'facebook.*') return null;
     const route = threads ? threadRoute : instagramRoute;
     const getCode = threads || instagram ? url => metaCode(url, route) : facebookPostCode;
     const code = getCode(original);

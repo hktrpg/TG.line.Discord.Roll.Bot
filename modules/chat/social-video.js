@@ -48,6 +48,8 @@ function enqueueTelegramVideo(key, limit) {
 }
 
 const sources = [
+    { extractor: 'youtube', hosts: ['youtube.com', 'www.youtube.com', 'm.youtube.com'], path: /^\/(?:watch|shorts\/[\w-]{11})\/?$/ },
+    { extractor: 'youtube', hosts: ['youtu.be'], path: /^\/[\w-]{11}\/?$/ },
     {
         extractor: 'facebook.*',
         hosts: ['facebook.com', 'www.facebook.com', 'm.facebook.com', 'web.facebook.com'],
@@ -125,13 +127,18 @@ const sources = [
 function parseLink(value, followStory = false) {
     let url;
     try {
-        url = new URL(String(value).replaceAll(String.raw`\&`, '&'));
+        url = new URL(String(value).replaceAll(/\\([:.&])/g, '$1'));
     } catch {
         return null;
     }
     if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
     const source = sources.find(({ hosts, path }) => hosts.includes(url.hostname) && path.test(url.pathname));
     if (!source) return null;
+    if (source.extractor === 'youtube') {
+        const id = /^\/watch\/?$/.test(url.pathname) ? url.searchParams.get('v') : url.pathname.split('/').findLast(Boolean);
+        if (!/^[\w-]{11}$/.test(id ?? '')) return null;
+        return { url: 'https://www.youtube.com/watch?v=' + id, extractor: source.extractor };
+    }
     if (source.story) {
         const owner = url.searchParams.get('id') || '';
         const postId = url.searchParams.get('story_fbid') || '';
@@ -152,7 +159,7 @@ function parseLink(value, followStory = false) {
 }
 
 function findSocialVideoLink(text, urls = []) {
-    const candidates = String(text || '').matchAll(/https:\/\/[^\s<>"`[\]()]+/gi);
+    const candidates = String(text || '').matchAll(/https\\?:\/\/[^\s<>"`[\]()]+/gi);
     for (const match of candidates) {
         const link = parseLink(match[0].replace(/[)\]}.!,;，。！？]+$/, ''));
         if (link) return link;
@@ -309,12 +316,13 @@ function fittingTrackPair(formats, maxBytes) {
         && /^[\w.-]+$/.test(f.format_id) && size(f) > 0).reverse();
     const audio = candidates.filter(f => f.ext === 'm4a' && f.vcodec === 'none' && /^(mp4a|aac)/.test(f.acodec));
     const minAudio = audio.reduce((min, f) => Math.min(min, size(f)), Infinity);
-    const budget = maxBytes - 65_536;
+    const budget = maxBytes - Math.max(65_536, Math.ceil(maxBytes * 0.02));
     const video = candidates.find(f => f.ext === 'mp4' && f.acodec === 'none' && /^(avc1|h264)/.test(f.vcodec)
         && size(f) + minAudio <= budget);
     if (!video) return null;
     const track = audio.find(f => size(video) + size(f) <= budget);
-    return `bv[format_id=${video.format_id}]+ba[format_id=${track.format_id}]`;
+    // yt-dlp treats an unquoted numeric filter value as a number, even for string format IDs.
+    return `bv[format_id='${video.format_id}']+ba[format_id='${track.format_id}']`;
 }
 
 async function downloadSocialVideo(link, directory, maxBytes, primary, { name = 'social-video.mp4', signal } = {}) {
@@ -357,6 +365,7 @@ async function downloadSocialVideo(link, directory, maxBytes, primary, { name = 
         const infoFile = join(directory, name + '.info.json');
         const toolArgs = [
             '--ignore-config', '--no-cache-dir', '--no-plugin-dirs', '--use-extractors', link.extractor,
+            ...(link.extractor === 'youtube' ? ['--no-js-runtimes', '--js-runtimes', 'node:' + process.execPath] : []),
             '--skip-playlist-after-errors', '1', '--no-playlist', '--playlist-items', '1',
             '--no-progress', '--socket-timeout', '10', '--retries', '0', '--extractor-retries', '0',
             '--match-filter', `!is_live & duration <=? ${MAX_DURATION}`, '--max-filesize', String(MAX_SOURCE_BYTES),
@@ -559,6 +568,14 @@ const failureMessages = {
     service: '影片功能暫時無法使用，請稍後再試。',
 };
 
+const youtubeFailureMessages = [
+    [/private video/i, '這段 YouTube 影片設為私人，Bot 無法下載。'],
+    [/confirm your age|age[- ]restricted/i, 'YouTube 要求驗證年齡，Bot 無法匿名下載這段影片。'],
+    [/confirm you[’']?re not a bot/i, 'YouTube 要求這次下載通過真人驗證，Bot 無法取得影片。'],
+    [/not available in your country|blocked it in your country/i, 'YouTube 限制播放地區，Bot 所在地無法下載這段影片。'],
+    [/video has been removed/i, '這段 YouTube 影片已被移除。'],
+];
+
 const instagramFailureMessages = [
     [/age[- ]restricted/i, 'Instagram 對這段影片設有年齡限制，Bot 無法匿名下載。'],
     [/restricted video|isn't available to everyone|can't be seen by certain audiences/i, 'Instagram 限制觀看對象，Bot 無法匿名下載這段影片。'],
@@ -606,9 +623,12 @@ function videoErrorMessage(error, stage, fallback) {
         return '下載或轉檔程序超過處理時間或暫存限制而停止。請試較短、較小的影片。';
     }
     if (stage === 'download') {
-        const instagramError = /^ERROR:\s+\[Instagram\] ([^\r\n]+)/im.exec(error.stderr ?? '')?.[1];
-        const message = instagramError && instagramFailureMessages.find(([pattern]) => pattern.test(instagramError))?.[1];
-        if (message) return message;
+        const detail = /^ERROR:\s+\[(instagram|youtube)\] ([^\r\n]+)/im.exec(error.stderr ?? '');
+        if (detail) {
+            const messages = detail[1].toLowerCase() === 'youtube' ? youtubeFailureMessages : instagramFailureMessages;
+            const match = messages.find(([pattern]) => pattern.test(detail[2]));
+            if (match) return match[1];
+        }
     }
     return failureMessages[fallback];
 }

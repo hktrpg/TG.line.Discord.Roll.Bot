@@ -29,6 +29,12 @@ function clip(url) {
 
 afterEach(() => jest.restoreAllMocks());
 
+test('leaves YouTube watch URLs with numeric IDs to the video extractor', async () => {
+    const fetch = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected page request'));
+    await expect(readPrimaryMedia({ url: 'https://www.youtube.com/watch?v=12345678901', extractor: 'youtube' })).resolves.toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+});
+
 test('recognizes the audience restriction screen after a successful share redirect', async () => {
     jest.spyOn(globalThis, 'fetch')
         .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: '/@author/post/DgaN9LJkfgo' } }))

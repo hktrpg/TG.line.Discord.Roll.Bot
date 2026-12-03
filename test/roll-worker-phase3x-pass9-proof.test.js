@@ -110,24 +110,46 @@ describe('Phase 3x M3 OpenAI bare Discord .ai → needsLocal', () => {
 });
 
 describe('Phase 3x M1 WWW character-action fail-closed', () => {
-	it('core-www resolveCharacterAction catch returns system_busy without local retry', () => {
-		const src = fs.readFileSync(path.join(ROOT, 'modules/core-www.js'), 'utf8');
-		const fnIdx = src.indexOf('async function resolveCharacterAction');
-		expect(fnIdx).toBeGreaterThan(-1);
-		const block = src.slice(fnIdx, fnIdx + 2800);
-		expect(block).toMatch(/no local retry/);
-		expect(block).toMatch(/system_busy/);
-		expect(block).toMatch(/rollWorkerClient\.isEnabled\(\)/);
-		expect(block).toMatch(/return runCharacterAction/);
-		expect(block).toMatch(/ROLL_WORKER_REMOTE_ONLY/);
-		expect(block).toMatch(/tryDeferCharacterAction/);
-		const catchIdx = block.indexOf('} catch (error)');
-		expect(catchIdx).toBeGreaterThan(-1);
-		// Local runCharacterAction must not appear inside the catch block.
-		const afterCatch = block.slice(catchIdx);
-		const endCatch = afterCatch.indexOf('\n    }');
-		const catchBody = afterCatch.slice(0, endCatch === -1 ? afterCatch.length : endCatch);
-		expect(catchBody).not.toMatch(/runCharacterAction/);
+	afterEach(() => {
+		jest.dontMock('../modules/roll-worker/client');
+		jest.dontMock('../modules/roll-worker/character-action');
+		jest.dontMock('../modules/roll-worker/defer-queue');
+		jest.dontMock('../modules/i18n/i18n.js');
+	});
+	it.each([
+		[429, { error: 'Too Many Requests' }, true],
+		[503, { code: 'WORKER_RECEIPTS_FULL' }, true],
+		[503, { error: 'unavailable' }, false],
+		[undefined, {}, false],
+	])('handles Worker %s safely on initial character action and replay', async (status, body, safe) => {
+		await jest.isolateModulesAsync(async () => {
+			const error = Object.assign(new Error('socket error'), { status, body, code: 'ECONNRESET' });
+			const characterAction = jest.fn().mockRejectedValue(error);
+			const runCharacterAction = jest.fn();
+			const enqueue = jest.fn(() => ({ ok: true }));
+			jest.doMock('../modules/roll-worker/client', () => ({ isEnabled: () => true, characterAction }));
+			jest.doMock('../modules/roll-worker/character-action', () => ({ runCharacterAction }));
+			jest.doMock('../modules/roll-worker/defer-queue', () => ({
+				...jest.requireActual('../modules/roll-worker/defer-queue'), isDeferBusyActive: () => true,
+				startDrainMonitor: jest.fn(), enqueue,
+			}));
+			jest.doMock('../modules/i18n/i18n.js', () => ({ createTranslator: () => k => k }));
+			const { resolveCharacterAction, replayCharacterAction } = require('../modules/www/character-action-router');
+			const target = { doc: {}, item: 'A', replyTarget: { botname: 'WWW' } };
+			const first = await resolveCharacterAction(target);
+			expect(Boolean(first.rplyVal.deferred)).toBe(safe);
+			expect(enqueue).toHaveBeenCalledTimes(safe ? 1 : 0);
+			const params = characterAction.mock.calls[0][0];
+			if (safe) expect(enqueue.mock.calls[0][0].params).toEqual(params);
+			const replay = await replayCharacterAction({ params });
+			expect(Boolean(replay.deferred)).toBe(safe);
+			expect(characterAction.mock.calls[1][0]).toBe(params);
+			if (safe) {
+				enqueue.mockReturnValue({ ok: false });
+				expect((await resolveCharacterAction(target)).rplyVal.text).toBe('common.errors.system_busy');
+			}
+			expect(runCharacterAction).not.toHaveBeenCalled();
+		});
 	});
 });
 

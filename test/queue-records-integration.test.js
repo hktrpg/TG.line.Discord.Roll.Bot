@@ -38,6 +38,16 @@ test('repairs legacy collisions before building the unique index and serializes 
     await expect(names.create({ userID: 'u', name: 'collision', serial: 4 })).rejects.toMatchObject({ code: 11_000 });
 });
 
+test('retains legacy string numbers and reserves typed numeric owners before filling gaps', async () => {
+    await names.collection.insertMany([
+        { name: 'missing' }, { name: 'two', serial: '2' }, { name: 'another-two', serial: '02' },
+        { name: 'claim', serial: '4' }, { name: 'owner', serial: 4 }, { name: 'bad', serial: 'NaN' },
+    ].map(row => ({ ...row, userID: 'legacy' })));
+    const rows = await listNames(names, 'legacy');
+    expect(rows.map(row => row.serial)).toEqual([1, 2, 3, 5, 4, 6]);
+    expect((await listNames(names, 'legacy')).map(row => row.serial)).toEqual(rows.map(row => row.serial));
+});
+
 test('keeps exactly the newest 100 IDs at identical timestamps, including simultaneous cleaners', async () => {
     const room = db.model('TestRoom', new mongoose.Schema({ roomNumber: String, time: Date }));
     const time = new Date();

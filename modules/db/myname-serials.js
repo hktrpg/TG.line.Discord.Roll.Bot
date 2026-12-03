@@ -16,10 +16,20 @@ async function readSerials(model, userID) {
             else pending.push(row);
         }
         if (pending.length === 0) return rows;
+        // Reserve legacy digit strings before assigning free numbers to unnamed slots.
+        const preferred = new Map();
+        for (const row of pending) {
+            if (typeof row.serial !== 'string' || !/^\d+$/.test(row.serial)) continue;
+            const n = Number(row.serial);
+            if (Number.isSafeInteger(n) && n > 0 && !used.has(n)) {
+                used.add(n);
+                preferred.set(row, n);
+            }
+        }
         try {
             for (const row of pending) {
-                const serial = findNextSerial([...used]);
-                const updated = await model.updateOne({ _id: row._id, serial: row.serial ?? null }, { $set: { serial } });
+                const serial = preferred.get(row) ?? findNextSerial([...used]);
+                const updated = await model.collection.updateOne({ _id: row._id, serial: { $eq: row.serial ?? null } }, { $set: { serial } });
                 if (!updated.matchedCount) break;
                 used.add(serial);
             }

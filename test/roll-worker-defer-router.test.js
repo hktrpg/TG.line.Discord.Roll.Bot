@@ -76,6 +76,33 @@ describe('parse-router defer under REMOTE_ONLY', () => {
 		expect(deferQueue.size()).toBe(0);
 	});
 
+	it.each([['2-coc', 'cc 50'], ['z_myname', '.me'], ['init', '.init']])('hybrid %s executes once after a refused connection', async (moduleName, inputStr) => {
+		delete process.env.ROLL_WORKER_REMOTE_ONLY;
+		client.isLocalEnabled.mockReturnValue(false);
+		client.parse.mockRejectedValue(Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }));
+		analytics.findRollModuleName.mockReturnValue(moduleName);
+		const result = await parseRouter.parseInput({ inputStr, botname: 'Telegram', groupid: 'g', userid: 'u' });
+		expect(result.text).toBe('local-ok');
+		expect(analytics.parseInput).toHaveBeenCalledTimes(1);
+		expect(analytics.parseInput.mock.calls[0][0].skipExp).toBeFalsy();
+	});
+
+	it.each([[429, { error: 'Too Many Requests' }], [503, { code: 'WORKER_RECEIPTS_FULL' }]])('keeps a mutation queued after Worker admission HTTP %i', async (status, body) => {
+		const error = Object.assign(new Error('busy'), { status, body });
+		analytics.findRollModuleName.mockReturnValue('z_schedule');
+		client.parse.mockRejectedValueOnce(error).mockRejectedValueOnce(error).mockResolvedValueOnce({ text: 'complete' });
+		const deliver = jest.fn();
+		deferQueue.registerDeliverer('Telegram', deliver);
+		const result = await parseRouter.parseInput({ inputStr: '.at list', botname: 'Telegram', userid: 'u' },
+			{ replyTarget: { botname: 'Telegram', chatId: '1' } });
+		expect(result.deferred).toBe(true);
+		await deferQueue.tryDrain();
+		expect(deliver).not.toHaveBeenCalled();
+		await deferQueue.tryDrain();
+		expect(deliver).toHaveBeenCalledTimes(1);
+		expect(new Set(client.parse.mock.calls.map(([params]) => params.workerRequestId)).size).toBe(1);
+	});
+
 	it('remote-only transport error returns deferred when replyTarget set', async () => {
 		client.parse.mockRejectedValue(new Error('connect ECONNREFUSED 127.0.0.1:1'));
 		const result = await parseRouter.parseInput({

@@ -393,10 +393,13 @@ async function parseInput(params = {}, options = {}) {
 		skipExp: skipExp || Boolean(remoteParams.skipExp) || Boolean(params.skipExp),
 	});
 
-	/**
-	 * Hybrid workerError path: prefer ROLL_STANDBY_URL HTTP, then in-process analytics.
-	 * needsLocal must NOT use this — Discord live objects cannot cross HTTP.
-	 */
+	const deferBeforeExecution = async error => {
+		const deferred = await tryDeferBusy({
+			reason: 'transport', params: remoteParams, replyTarget, moduleName, alreadyQueued: deferredReplay,
+		});
+		logRemoteFailNoLocal({ botname: params.botname, moduleName, deferred: Boolean(deferred), error: error.message });
+		return deferred || remoteOnlyFailResult(params.locale);
+	};
 	const runLocalFallback = async ({ skipExp = false } = {}) => {
 		const skip = skipExp || Boolean(remoteParams.skipExp) || Boolean(params.skipExp);
 		if (typeof client.isLocalEnabled === 'function'
@@ -421,6 +424,7 @@ async function parseInput(params = {}, options = {}) {
 				});
 				return { ...httpLocal, _rollLocalWorker: true };
 			} catch (error) {
+				if (deferQueue.isWorkerAdmissionError(error)) return deferBeforeExecution(error);
 				if (mutates && !deferQueue.isPreFlightConnectError(error)) return remoteOnlySilentFailResult();
 				logLocalFallback('localHttpError', { botname: params.botname, moduleName, error: error?.message || String(error) });
 			}
@@ -466,6 +470,7 @@ async function parseInput(params = {}, options = {}) {
 					? { ...httpLocal, _rollWorker: false, _rollLocalWorker: true }
 					: stripWorkerProof({ ...httpLocal, _rollLocalWorker: true });
 			} catch (error) {
+				if (deferQueue.isWorkerAdmissionError(error)) return deferBeforeExecution(error);
 				if (mutates && !deferQueue.isPreFlightConnectError(error)) return remoteOnlySilentFailResult();
 				logLocalFallback('localHttpError', {
 					botname: params.botname,
@@ -524,27 +529,10 @@ async function parseInput(params = {}, options = {}) {
 		invalidateCachesAfterRemote(moduleName, result, remoteParams);
 		return keepProof ? result : stripWorkerProof(result);
 	} catch (error) {
-		// Mutators (export / schedule / DB…): never local-fallback after Worker error.
-		// Pre-flight connect → defer (or system_busy if enqueue fails).
-		// Timeout / mid-flight → no replay (double-write risk); silent empty (not busy spam).
-		if (mutates) {
-			if (deferQueue.isPreFlightConnectError(error)) {
-				const deferred = await tryDeferBusy({
-					reason: 'transport',
-					params: remoteParams,
-					replyTarget,
-					moduleName,
-					alreadyQueued: deferredReplay,
-				});
-				logRemoteFailNoLocal({
-					botname: params.botname,
-					moduleName,
-					deferred: Boolean(deferred),
-					error: error?.message || String(error),
-				});
-				if (deferred) return deferred;
-				return remoteOnlyFailResult(params.locale);
-			}
+		if (deferQueue.isWorkerAdmissionError(error)) return deferBeforeExecution(error);
+		const preflight = deferQueue.isPreFlightConnectError(error);
+		if (mutates && !(preflight && allowLocalFallback && !remoteOnly)) {
+			if (preflight) return deferBeforeExecution(error);
 			// Fail-closed: do NOT local-replay (log must not say fallback→local).
 			const errMsg = error?.message || String(error);
 			const isTimeout = /timeout of \d+ms exceeded/i.test(errMsg)
@@ -566,7 +554,7 @@ async function parseInput(params = {}, options = {}) {
 		}
 		if (allowLocalFallback) {
 			// runLocalFallback logs workerErrorLocalHttp / localHttpError / falls to main-thread.
-			const local = await runLocalFallback({ skipExp: true });
+			const local = await runLocalFallback({ skipExp: !(mutates && preflight) });
 			if (!local?._rollLocalWorker) {
 				logLocalFallback('workerError', {
 					botname: params.botname,

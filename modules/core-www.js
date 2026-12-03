@@ -23,8 +23,7 @@ const candle = require('../modules/misc/candleDays.js');
 const cspConfig = require('../modules/config/csp.js');
 const security = require('../utils/security.js');
 const { isEnvEnabled } = require('../utils/env-flag.js');
-const rollWorkerClient = require('./roll-worker/client');
-const { runCharacterAction } = require('./roll-worker/character-action');
+const { resolveCharacterAction, replayCharacterAction } = require('./www/character-action-router');
 const deferQueue = require('./roll-worker/defer-queue');
 const { buildBusEtaShortcut } = require('./www/bus-shortcut.js');
 const i18n = require('./i18n/i18n.js');
@@ -35,72 +34,6 @@ const {
     safeSocketHandler,
     createRateLimitReject
 } = security;
-
-function tryDeferCharacterAction({ reason, doc, item, locale, botname, workerRequestId, replyTarget }) {
-    if (!deferQueue.isDeferBusyActive() || !replyTarget) return null;
-    deferQueue.startDrainMonitor();
-    const enq = deferQueue.enqueue({
-        reason,
-        jobType: 'characterAction',
-        params: { doc, item, locale, botname, workerRequestId },
-        replyTarget,
-    });
-    if (!enq.ok) return null;
-    return {
-        characterResult: null,
-        rplyVal: { deferred: true, text: '', type: 'text' },
-    };
-}
-
-/**
- * Character card item roll via Worker when enabled, else local.
- * ROLL_WORKER_REMOTE_ONLY=true never runs local character-action.
- * @param {object} [replyTarget] - defer-busy socket target (REMOTE_ONLY)
- */
-async function resolveCharacterAction({ doc, item, locale, botname = 'WWW', replyTarget = null } = {}) {
-    const remoteOnly = process.env.ROLL_WORKER_REMOTE_ONLY === 'true';
-    const workerRequestId = crypto.randomUUID();
-    if (rollWorkerClient.isEnabled()) {
-        try {
-            return await rollWorkerClient.characterAction({ doc, item, locale, botname, workerRequestId });
-        } catch (error) {
-            // Only defer clear pre-flight connect failures. Timeouts may have nested-parsed (M1).
-            if (deferQueue.isPreFlightConnectError(error)) {
-                const deferred = tryDeferCharacterAction({
-                    reason: 'transport', doc, item, locale, botname, workerRequestId, replyTarget,
-                });
-                if (deferred) return deferred;
-            }
-            console.error('[Web Server] character-action worker failed (no local retry):', error?.message || error);
-            // Defer-busy on: never surface system_busy (silent if not queued).
-            if (deferQueue.isDeferBusyActive()) {
-                return { characterResult: null, rplyVal: { text: '', type: 'text' } };
-            }
-            const t = i18n.createTranslator(locale || i18n.DEFAULT_LOCALE);
-            return {
-                characterResult: null,
-                rplyVal: { text: t('common.errors.system_busy'), type: 'text' },
-            };
-        }
-    }
-    if (remoteOnly) {
-        const deferred = tryDeferCharacterAction({
-            reason: 'remoteOnlyMisconfig',
-            doc, item, locale, botname, workerRequestId, replyTarget,
-        });
-        if (deferred) return deferred;
-        console.error('[Web Server] ROLL_WORKER_REMOTE_ONLY requires ROLL_WORKER_URL for character-action');
-        if (deferQueue.isDeferBusyActive()) {
-            return { characterResult: null, rplyVal: { text: '', type: 'text' } };
-        }
-        const t = i18n.createTranslator(locale || i18n.DEFAULT_LOCALE);
-        return {
-            characterResult: null,
-            rplyVal: { text: t('common.errors.system_busy'), type: 'text' },
-        };
-    }
-    return runCharacterAction({ doc, item, locale, botname });
-}
 
 const www = express();
 const isHttpUrl = (value) => /^https?:\/\//i.test(String(value || '').trim());
@@ -2196,6 +2129,7 @@ if (io) {
             // 訊息來到後, 會自動跳到analytics.js進行骰組分析
             // 如希望增加修改骰組,只要修改analytics.js的條件式 和ROLL內的骰組檔案即可,然後在HELP.JS 增加說明.
             if (rplyVal?.deferred) return;
+            if (!result && rplyVal?.text) return socket.emit('publicRolling', rplyVal.text);
             if (rplyVal && rplyVal.text && result) {
                 socket.emit('publicRolling', result.characterReRollName + '：\n' + rplyVal.text)
             }
@@ -2221,6 +2155,7 @@ if (io) {
             // 訊息來到後, 會自動跳到analytics.js進行骰組分析
             // 如希望增加修改骰組,只要修改analytics.js的條件式 和ROLL內的骰組檔案即可,然後在HELP.JS 增加說明.
             if (rplyVal?.deferred) return;
+            if (!result && rplyVal?.text) return socket.emit('rolling', rplyVal.text);
             if (rplyVal && rplyVal.text && result) {
                 socket.emit('rolling', result.characterReRollName + '：\n' + rplyVal.text + candle.checker())
 
@@ -2800,16 +2735,7 @@ async function loadb(io, records, rplyVal, message) {
 }
 
 if (io) {
-    deferQueue.setCharacterReplayFn(async (job) => {
-        const p = job.params || {};
-        try {
-            return await rollWorkerClient.characterAction(p);
-        } catch (error) {
-            if (deferQueue.isPreFlightConnectError(error)) return { deferred: true };
-            console.warn('[Web Server] queued character-action outcome unknown; stopping replay:', error?.message || error);
-            return { characterResult: null, rplyVal: null };
-        }
-    });
+    deferQueue.setCharacterReplayFn(replayCharacterAction);
 
     deferQueue.registerDeliverer('WWW', async (job, result) => {
         const rt = job.replyTarget || {};
@@ -2818,6 +2744,10 @@ if (io) {
             const rply = result?.rplyVal || result;
             const characterResult = result?.characterResult;
             const text = rply?.text || '';
+            if (result?._deferDropped && socket?.connected) {
+                socket.emit(rt.eventName || 'rolling', text);
+                return;
+            }
             if (!socket || !text || !characterResult) {
                 if (!socket?.connected) throw new Error('WWW socket gone');
                 return;

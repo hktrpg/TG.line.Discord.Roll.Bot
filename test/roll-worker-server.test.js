@@ -18,6 +18,7 @@ const {
 function listen(app) {
 	return new Promise((resolve) => {
 		const server = app.listen(0, '127.0.0.1', () => {
+			server.once('close', () => clearInterval(app.locals.peerIdleTimer));
 			const { port } = server.address();
 			resolve({ server, port });
 		});
@@ -78,6 +79,22 @@ describe('roll-worker HTTP server', () => {
 	afterAll(async () => {
 		await new Promise((resolve) => server.close(resolve));
 		delete process.env.ROLL_WORKER_MODE;
+	});
+
+	it('reports receipt exhaustion before running a second mutation and retains the first reply', async () => {
+		const app = await listen(createRollWorkerApp({ allowNoToken: true, receiptCapacity: 1, disableRateLimit: true }));
+		try {
+			const first = { inputStr: '1d6', botname: 'Telegram', workerRequestId: require('node:crypto').randomUUID() };
+			const second = { ...first, workerRequestId: require('node:crypto').randomUUID() };
+			const parse = params => httpJson(app.port, 'POST', '/v1/parse', params);
+			const original = await parse(first);
+			expect(original.status).toBe(200);
+			expect(await parse(second)).toMatchObject({ status: 503, body: { code: 'WORKER_RECEIPTS_FULL' } });
+			expect(await parse(first)).toEqual(original);
+			expect((await httpJson(app.port, 'GET', '/health')).body.receipts).toEqual({ capacity: 1, used: 1, rejected: 1 });
+		} finally {
+			await new Promise(resolve => app.server.close(resolve));
+		}
 	});
 
 	it('GET /health returns ok with counters', async () => {

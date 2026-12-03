@@ -106,6 +106,8 @@ function cloneReplyTarget(replyTarget, userid) {
 		includeCandle: Boolean(replyTarget.includeCandle),
 		wwwMessage: replyTarget.wwwMessage || null,
 		privatemsg: replyTarget.privatemsg || 0,
+		telegramGms: replyTarget.telegramGms,
+		threadId: replyTarget.threadId,
 		displaynameDiscord: replyTarget.displaynameDiscord || null,
 		isInteraction,
 		// Live refs — same Gateway process only (lost on restart).
@@ -113,6 +115,13 @@ function cloneReplyTarget(replyTarget, userid) {
 		message: replyTarget.message || null,
 		socket: replyTarget.socket || null,
 	};
+}
+
+// Only our own admission responses establish that execution never started.
+function isWorkerAdmissionError(error) {
+	const { status, body } = error || {};
+	return (status === 429 && (body?.code === 'WORKER_RATE_LIMITED' || body?.error === 'Too Many Requests'))
+		|| (status === 503 && body?.code === 'WORKER_RECEIPTS_FULL');
 }
 
 function isTransportSafeError(error) {
@@ -379,6 +388,7 @@ module.exports = {
 	isDeferBusyActive,
 	isTransportSafeError,
 	isPreFlightConnectError,
+	isWorkerAdmissionError,
 	isDeferrableReason,
 	leanParseParams,
 	enqueue,

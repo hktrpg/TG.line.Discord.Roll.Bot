@@ -18,11 +18,13 @@ async function runTelegramCommand(deliver, failUpload = false, text = '.video ' 
     const delivery = [];
     let handleUpdate;
     let deliverQueued;
+    const parsed = Promise.withResolvers();
     class LocalBot extends grammy.Bot {
         constructor() {
             super('100:synthetic-test-token', { botInfo });
             this.api.config.use(async (_call, method, payload) => {
                 if (method === 'getMe') return { ok: true, result: botInfo };
+                if (method === 'getChatMember') return { ok: true, result: { status: 'member', user } };
                 if (method === 'getChatMemberCount') return { ok: true, result: 2 };
                 calls.push({ method, payload });
                 if (deferredTest && method === 'sendMessage') await deferredTest.onSend(payload.text);
@@ -46,18 +48,22 @@ async function runTelegramCommand(deliver, failUpload = false, text = '.video ' 
         '../modules/runtime/schedule': {},
         './runtime/problem-debug': {},
         './chat/getRoll': {},
-        './analytics': { findRollList: async () => false },
-        './roll-worker/parse-router': { shouldSkipLocalFindRollList: () => false },
+        './analytics': { findRollList: async () => Boolean(deferredTest?.command) },
+        './roll-worker/parse-router': {
+            shouldSkipLocalFindRollList: () => false,
+            parseInput: async (params, { replyTarget }) => { parsed.resolve({ params, replyTarget }); return { deferred: true }; },
+        },
         './roll-worker/defer-queue': { registerDeliverer: (_platform, fn) => { deliverQueued = fn; } },
-        './roll-worker/dark-rolling': {},
+        './roll-worker/dark-rolling': { getGroupGms: async () => deferredTest.gms },
         './chat/social-video': { handleSocialVideo(input) {
+            if (!deliver) return Promise.resolve(false);
             const task = Promise.resolve().then(() => deliver(input));
             delivery.push(task);
             return task;
         } },
         './chat/telegram-social-video': telegramVideo,
         './chat/message': {},
-        './i18n/i18n.js': { resolveLocale: async () => 'zh-tw' },
+        './i18n/i18n.js': { resolveLocale: async () => 'zh-tw', createTranslator: () => key => key },
         './chat/level': {},
         './chat/logs': {},
     };
@@ -67,11 +73,12 @@ async function runTelegramCommand(deliver, failUpload = false, text = '.video ' 
         if (!Object.hasOwn(dependencies, name)) throw new Error('Unexpected gateway dependency: ' + name);
         return dependencies[name];
     }, {}, { env: { TELEGRAM_CHANNEL_SECRET: '100:synthetic-test-token' } });
-    if (deferredTest) return deferredTest.run(deliverQueued, calls);
+    if (deferredTest && !deferredTest.command) return deferredTest.run(deliverQueued, calls);
     await handleUpdate({
         update_id: 200,
         message: { message_id: 500, chat, from: user, text, is_topic_message: true, message_thread_id: 10, reply_to_message: replyTo },
     });
+    if (deferredTest) return deferredTest.run(deliverQueued, calls, await parsed.promise);
     expect(delivery).toHaveLength(1);
     const [result] = await Promise.allSettled(delivery);
     return { calls, result };
@@ -96,6 +103,25 @@ test.each([2, 5])('Telegram awaits all %i chunks and resumes after the last ackn
             await expect(sending).rejects.toThrow('send failed');
             await deliver(job, result);
             expect(calls.map(c => c.payload.text)).toEqual([chunks[0], chunks[1], ...chunks.slice(1)]);
+        },
+    });
+});
+
+test.each([[1, ['101']], [2, ['101', '202']], [3, ['202']]])('queued private mode %i keeps the result in authorised DMs', async (privatemsg, expected) => {
+    await runTelegramCommand(null, false, ['dr', 'ddr', 'dddr'][privatemsg - 1] + ' 1d6', null, {
+        command: true,
+        gms: [{ userid: '202' }, { userid: 202 }, { userid: chat.id }],
+        onSend() {},
+        async run(deliver, calls, job) {
+            expect(job.replyTarget.privatemsg).toBe(privatemsg);
+            expect(job.params.inputStr).toBe('1d6');
+            this.gms.push({ userid: 303 });
+            await deliver(job, { text: 'secret result' });
+            await deliver(job, { text: 'secret result' });
+            const secret = calls.filter(c => c.payload.text.includes('secret result'));
+            expect(secret.map(c => String(c.payload.chat_id)).sort()).toEqual(expected);
+            expect(secret.every(c => c.payload.message_thread_id === undefined)).toBe(true);
+            expect(calls.filter(c => c.payload.chat_id === chat.id)).toHaveLength(1);
         },
     });
 });

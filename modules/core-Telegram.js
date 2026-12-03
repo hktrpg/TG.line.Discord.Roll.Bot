@@ -20,6 +20,13 @@ deferQueue.registerDeliverer('Telegram', async (job, result) => {
 	const levelUp = result?.LevelUp || '';
 	const chatId = job.replyTarget?.chatId || job.params?.groupid || job.userid;
 	if (!chatId) return;
+	if (job.replyTarget?.privatemsg && !result?._deferDropped) {
+		return sendPrivateRoll({
+			target: job.replyTarget, groupid: job.params?.groupid, displayname: job.params?.displayname,
+			t: i18n.createTranslator(job.params?.locale), text, recheckGms: true, progress: job.privateDelivery ||= new Map(),
+			levelUp: levelUp && `@${job.params?.displayname || ''}${result.statue ? ' ' + result.statue : ''}\n\t\t${levelUp}`,
+		});
+	}
 	const parts = [];
 	if (levelUp) {
 		const display = job.params?.displayname || '';
@@ -114,9 +121,6 @@ TGclient.on('message:text', (ctx) => {
         let displayname = '',
             membercount = 0,
             titleName = (ctx.chat && ctx.chat.title) ? ctx.chat.title : '';
-        let TargetGMTempID = [];
-        let TargetGMTempdiyName = [];
-        let TargetGMTempdisplayname = [];
         let tgDisplayname = (ctx.from.first_name) ? ctx.from.first_name : '';
         // Get private roll data, GM position
         if (ctx.from.username) displayname = ctx.from.username;
@@ -146,6 +150,10 @@ TGclient.on('message:text', (ctx) => {
         const tgReplyTarget = {
             botname: 'Telegram',
             chatId: groupid || ctx.chat?.id || userid,
+            threadId: options.message_thread_id,
+            privatemsg,
+            telegramGms: privatemsg > 1 ? (await darkRolling.getGroupGms(groupid)).map(({ userid, displayname, diyName }) =>
+                ({ userid, displayname, diyName })) : undefined,
             messageId: ctx.message?.message_id || null,
             userid,
         };
@@ -248,67 +256,14 @@ TGclient.on('message:text', (ctx) => {
         if (!rplyVal.text) {
             return;
         }
-        //TGcountroll++;
-        if (privatemsg > 1 && process.env.mongoURL) {
-            let groupInfo = await privateMsgFinder(groupid) || [];
-            for (const item of groupInfo) {
-                TargetGMTempID.push(item.userid);
-                TargetGMTempdiyName.push(item.diyName);
-                TargetGMTempdisplayname.push(item.displayname);
-            }
-
+        if (privatemsg) {
+            return sendPrivateRoll({ target: tgReplyTarget, groupid, displayname, t, text: rplyVal.text });
         }
-
-
-        switch (true) {
-            case privatemsg == 1: {
-                if (ctx.chat.type != 'private') {
-                    SendToId(groupid, t('platform.dark_roll.dr_self_with_name', { displayname }), options);
-                }
-                rplyVal.text = t('platform.dark_roll.dm_prefix', { displayname }) + rplyVal.text;
-                SendToId(userid, rplyVal.text, options);
-                break;
-            }
-            case privatemsg == 2: {
-                if (ctx.chat.type != 'private') {
-                    let targetGMNameTemp = "";
-                    for (let i = 0; i < TargetGMTempID.length; i++) {
-                        targetGMNameTemp = targetGMNameTemp + ", " + (TargetGMTempdiyName[i] || "@" + TargetGMTempdisplayname[i]);
-                    }
-                    SendToId(groupid, t('platform.dark_roll.ddr_in_progress_self_with_name', { displayname, targets: targetGMNameTemp }), options);
-                }
-                rplyVal.text = t('platform.dark_roll.dm_prefix', { displayname }) + rplyVal.text;
-                SendToId(userid, rplyVal.text);
-                for (const element of TargetGMTempID) {
-                    if (userid != element)
-                        SendToId(element, rplyVal.text);
-                }
-                break;
-            }
-            case privatemsg == 3: {
-                if (ctx.chat.type != 'private') {
-                    let targetGMNameTemp = "";
-                    for (let i = 0; i < TargetGMTempID.length; i++) {
-                        targetGMNameTemp = targetGMNameTemp + " " + (TargetGMTempdiyName[i] || "@" + TargetGMTempdisplayname[i]);
-                    }
-                    SendToId(groupid, t('platform.dark_roll.dddr_in_progress_with_name', { displayname, targets: targetGMNameTemp }), options);
-                }
-                rplyVal.text = t('platform.dark_roll.dm_prefix', { displayname }) + rplyVal.text;
-                for (const element of TargetGMTempID) {
-                    SendToId(element, rplyVal.text);
-                }
-                break;
-            }
-            default: {
-                if (displaynamecheck && displayname) {
-                    //285083923223
-                    displayname = "@" + ctx.from.username + ((rplyVal.statue) ? ' ' + rplyVal.statue : '') + ((candle.checker(userid)) ? ' ' + candle.checker(userid) : '') + "\n";
-                    rplyVal.text = displayname + rplyVal.text;
-                }
-                SendToId((groupid || userid), rplyVal.text, options);
-                break;
-            }
+        if (displaynamecheck && displayname) {
+            displayname = "@" + ctx.from.username + (rplyVal.statue ? ' ' + rplyVal.statue : '') + (candle.checker(userid) ? ' ' + candle.checker(userid) : '') + "\n";
+            rplyVal.text = displayname + rplyVal.text;
         }
+        SendToId(groupid || userid, rplyVal.text, options);
     })().catch(error => console.error(`Error in message handler for ${ctx.update.update_id}:`, error));
 })
 
@@ -322,6 +277,38 @@ async function sendTelegramParts(chatId, parts, progress = {}) {
         await TGclient.api.sendMessage(chatId, parts[i].chunk, parts[i].opts);
         progress.sentParts = i + 1;
     }
+}
+
+async function sendPrivateRoll({ target, groupid, displayname, t, text, levelUp, recheckGms = false, progress = new Map() }) {
+    const mode = target.privatemsg;
+    const currentGms = recheckGms && mode > 1
+        ? new Set((await darkRolling.getGroupGms(groupid)).map(gm => String(gm.userid))) : null;
+    const gms = (target.telegramGms || []).filter(gm => /^[1-9]\d*$/.test(String(gm.userid))
+        && (!currentGms || currentGms.has(String(gm.userid))));
+    const recipients = new Set(mode > 1 ? gms.map(gm => String(gm.userid)) : []);
+    if ((mode === 1 || mode === 2) && /^[1-9]\d*$/.test(String(target.userid))) recipients.add(String(target.userid));
+    const sends = [];
+    function send(id, messages, opts) {
+        if (!progress.has(id)) progress.set(id, {});
+        const parts = messages.flatMap(message => telegramTextChunks(message).map(chunk => ({ chunk, opts })));
+        sends.push(sendTelegramParts(id, parts, progress.get(id)));
+    }
+    if (groupid) {
+        const notices = levelUp ? [levelUp] : [];
+        if (text) {
+            const keys = [null, 'dr_self_with_name', 'ddr_in_progress_self_with_name', 'dddr_in_progress_with_name'];
+            if (!keys[mode]) throw new Error('Unknown private roll mode');
+            const targets = gms.map(gm => gm.diyName || '@' + gm.displayname).join(', ');
+            notices.push(t('platform.dark_roll.' + keys[mode], { displayname, targets }));
+        }
+        send(groupid, notices, target.threadId ? { message_thread_id: target.threadId } : undefined);
+    }
+    if (text) {
+        const dm = t('platform.dark_roll.dm_prefix', { displayname }) + text;
+        for (const id of recipients) send(id, [dm]);
+    }
+    const failed = (await Promise.allSettled(sends)).find(result => result.status === 'rejected');
+    if (failed) throw failed.reason;
 }
 
 function SendToId(chatId, text, opts) {
@@ -456,9 +443,6 @@ TGclient.on('channel_post', async (ctx) => {
     return null;
 })
 
-async function privateMsgFinder(groupid) {
-    return darkRolling.getGroupGms(groupid);
-}
 
 if (agenda && agenda.agenda) {
     agenda.agenda.define("scheduleAtMessageTelegram", async (job) => {

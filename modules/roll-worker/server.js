@@ -7,7 +7,7 @@ const express = require('express');
 const { RateLimiterMemory } = require('rate-limiter-flexible');
 const analytics = require('../analytics');
 const buildInfo = require('../runtime/build-info');
-const { createParseReceipts, receiptKey } = require('./parse-receipts');
+const { createParseReceipts, receiptKey, ReceiptCapacityError } = require('./parse-receipts');
 const { isRemoteAllowed } = require('./route-table');
 const { runCharacterAction } = require('./character-action');
 const {
@@ -108,7 +108,7 @@ function getRateLimitConfig() {
 
 function createRollWorkerApp(options = {}) {
 	const app = express();
-	const executeParse = createParseReceipts();
+	const receipts = createParseReceipts(options.receiptCapacity);
 	const jsonLimit = options.jsonLimit || getJsonBodyLimit();
 
 	const expectedToken = (process.env.ROLL_WORKER_TOKEN || '').trim();
@@ -140,7 +140,7 @@ function createRollWorkerApp(options = {}) {
 			return false;
 		} catch {
 			stats.rateLimitedCount += 1;
-			res.status(429).json({ error: 'Too Many Requests' });
+			res.status(429).json({ error: 'Too Many Requests', code: 'WORKER_RATE_LIMITED' });
 			return true;
 		}
 	}
@@ -220,6 +220,7 @@ function createRollWorkerApp(options = {}) {
 			characterActionCount: stats.characterActionCount,
 			needsLocalCount: stats.needsLocalCount,
 			rateLimitedCount: stats.rateLimitedCount,
+			receipts: receipts.stats(),
 			gateway,
 			peer: peerStates[gateway] || 'waiting',
 			peers: peerStates,
@@ -273,7 +274,7 @@ function createRollWorkerApp(options = {}) {
 			}
 
 			const key = receiptKey('parse', params);
-			const result = await executeParse(key, () => analytics.parseInput({
+			const result = await receipts.execute(key, () => analytics.parseInput({
 				...params,
 				discordClient: null,
 				discordMessage: null,
@@ -304,6 +305,7 @@ function createRollWorkerApp(options = {}) {
 			console.error('[RollWorker] /v1/parse error:', error?.message || error);
 			return res.status([400, 409, 503].includes(error.status) ? error.status : 500).json({
 				error: error?.message || 'parse failed',
+				...(error instanceof ReceiptCapacityError && { code: 'WORKER_RECEIPTS_FULL' }),
 			});
 		}
 	});
@@ -322,7 +324,7 @@ function createRollWorkerApp(options = {}) {
 			noteGatewayPeer(req, 'POST /v1/character-action', {
 				botname: body.botname || 'WWW',
 			});
-			const payload = await executeParse(receiptKey('character-action', body), () => runCharacterAction({
+			const payload = await receipts.execute(receiptKey('character-action', body), () => runCharacterAction({
 				doc: body.doc,
 				item: body.item,
 				locale: body.locale,
@@ -340,6 +342,7 @@ function createRollWorkerApp(options = {}) {
 			console.error('[RollWorker] /v1/character-action error:', error?.message || error);
 			return res.status([400, 409, 503].includes(error.status) ? error.status : 500).json({
 				error: error?.message || 'character-action failed',
+				...(error instanceof ReceiptCapacityError && { code: 'WORKER_RECEIPTS_FULL' }),
 			});
 		}
 	});

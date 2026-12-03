@@ -27,6 +27,7 @@ const {
     sessionCues
 } = require('./media');
 const { pilot, queueTranscription } = require('./jobs');
+const { sessionSchedule, nextSessions, scheduleFilter } = require('./schedule');
 
 function mount(app, { getDb, identify, cards, rateLimit }) {
     const api = express.Router(),
@@ -104,6 +105,10 @@ function mount(app, { getDb, identify, cards, rateLimit }) {
         '/groups',
         wrap(async (req, res) => {
             const groups = await req.c.campaigns.find({ members: req.uid }).sort({ created: -1 }).toArray();
+            const next = await nextSessions(
+                req.c.sessions,
+                groups.filter((g) => g.status === '進行中').map((g) => g._id)
+            );
             const result = await Promise.all(
                 groups.map(async (g) => ({
                     _id: g._id,
@@ -112,10 +117,11 @@ function mount(app, { getDb, identify, cards, rateLimit }) {
                     cover: g.cover,
                     status: g.status,
                     gm: g.owner === req.uid,
+                    next: next.get(g._id) || null,
                     characters: g.characters.filter((c) => c.owner === req.uid).map((c) => c.name),
                     latest: await req.c.sessions
-                        .find({ campaign: g._id }, { projection: { date: 1, title: 1 } })
-                        .sort({ date: -1 })
+                        .find({ campaign: g._id }, { projection: { date: 1, title: 1, startTime: 1 } })
+                        .sort({ date: -1, startTime: -1, _id: 1 })
                         .limit(1)
                         .next()
                 }))
@@ -176,9 +182,18 @@ function mount(app, { getDb, identify, cards, rateLimit }) {
             const sessions = await req.c.sessions
                 .find(
                     { campaign: g._id },
-                    { projection: { title: 1, date: 1, attendees: 1, published: 1, publicRecap: 1 } }
+                    {
+                        projection: {
+                            title: 1,
+                            date: 1,
+                            startTime: 1,
+                            attendees: 1,
+                            published: 1,
+                            publicRecap: 1
+                        }
+                    }
                 )
-                .sort({ date: -1, _id: 1 })
+                .sort({ date: -1, startTime: -1, _id: 1 })
                 .toArray();
             const characters = g.characters.map(({ _id, name, bio, owner, card, shared, canPublish }) => ({
                 _id,
@@ -295,14 +310,7 @@ function mount(app, { getDb, identify, cards, rateLimit }) {
         '/groups/:g/sessions',
         wrap(async (req, res) => {
             gm(req);
-            const date = field(req.body.date, 10);
-            check(
-                /^\d{4}-\d\d-\d\d$/.test(date) &&
-                    !Number.isNaN(Date.parse(date)) &&
-                    new Date(date).toISOString().slice(0, 10) === date,
-                400,
-                '日期無效'
-            );
+            const schedule = sessionSchedule(req.body);
             const attendees = req.body.attendees || [];
             check(
                 Array.isArray(attendees) &&
@@ -313,7 +321,8 @@ function mount(app, { getDb, identify, cards, rateLimit }) {
             const session = {
                 _id: randomUUID(),
                 campaign: req.group._id,
-                date,
+                ...schedule,
+                scheduleRevision: 0,
                 title: field(req.body.title),
                 attendees,
                 locale: choice(req.body.locale || 'zh-HK', ['zh-HK', 'zh-TW']),
@@ -326,6 +335,12 @@ function mount(app, { getDb, identify, cards, rateLimit }) {
         })
     );
     const base = '/groups/:g/sessions/:s';
+    function attendance(scene, uid) {
+        return {
+            myRsvp: scene.rsvps?.[digest(uid)]?.status || '',
+            rsvps: Object.values(scene.rsvps || {})
+        };
+    }
     api.use(
         base,
         wrap(async (req, res, next) => {
@@ -369,6 +384,9 @@ function mount(app, { getDb, identify, cards, rateLimit }) {
                 _id: id,
                 title: s.title,
                 date: s.date,
+                startTime: s.startTime || '',
+                scheduleRevision: s.scheduleRevision ?? 0,
+                ...attendance(s, req.uid),
                 locale: s.locale,
                 attendees: s.attendees,
                 published: s.published,
@@ -381,6 +399,43 @@ function mount(app, { getDb, identify, cards, rateLimit }) {
                 media,
                 live
             });
+        })
+    );
+    api.post(
+        base + '/schedule',
+        wrap(async (req, res) => {
+            gm(req);
+            const schedule = sessionSchedule(req.body);
+            const changed =
+                schedule.date !== req.scene.date || schedule.startTime !== (req.scene.startTime || '');
+            const update = { $set: schedule };
+            if (changed) Object.assign(update, { $inc: { scheduleRevision: 1 }, $unset: { rsvps: '' } });
+            const result = await req.c.sessions.updateOne(
+                scheduleFilter(req.scene, req.body.revision),
+                update
+            );
+            check(result.matchedCount, 409, '場次時間已更改，請重新整理後再試');
+            res.sendStatus(204);
+        })
+    );
+    api.post(
+        base + '/rsvp',
+        wrap(async (req, res) => {
+            const status = choice(req.body.status, ['going', 'maybe', 'declined', '']);
+            const key = 'rsvps.' + digest(req.uid);
+            const update = status
+                ? { $set: { [key]: { name: req.account.userName, status } } }
+                : { $unset: { [key]: '' } };
+            const scene = await req.c.sessions.findOneAndUpdate(
+                scheduleFilter(req.scene, req.body.revision),
+                update,
+                {
+                    returnDocument: 'after',
+                    projection: { rsvps: 1 }
+                }
+            );
+            check(scene, 409, '場次時間已更改，請重新整理後再回覆');
+            res.json(attendance(scene, req.uid));
         })
     );
     api.post(

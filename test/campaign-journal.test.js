@@ -19,6 +19,7 @@ const { MongoMemoryServer } = require('mongodb-memory-server');
 const sharp = require('sharp');
 const voice = require('@discordjs/voice');
 const { mount } = require('../modules/campaign/router');
+const { nextSessions } = require('../modules/campaign/schedule');
 const { parseCaptions, rankTracks, BUILTINS, WEEK, collections } = require('../modules/campaign/domain');
 const { importUpload, location, prune } = require('../modules/campaign/media');
 const { workOnce, queueTranscription, azure } = require('../modules/campaign/jobs');
@@ -169,6 +170,97 @@ describe('campaign HTTP and media worker integration', () => {
             if (value === undefined) delete process.env[key];
             else process.env[key] = value;
         }
+    });
+    test('finds the next session in Hong Kong time, including legacy date-only sessions', async () => {
+        await c.sessions.insertMany([
+            { _id: 'prior-day', campaign: g, date: '2031-01-01', startTime: '23:59' },
+            { _id: 'midnight', campaign: g, date: '2031-01-02', startTime: '00:00' },
+            { _id: 'undated-time', campaign: g, date: '2031-01-02' },
+            { _id: 'evening', campaign: g, date: '2031-01-02', startTime: '20:30' },
+            { _id: 'later', campaign: g, date: '2031-01-03', startTime: '' }
+        ]);
+        for (const [utc, id] of [
+            ['2031-01-01T16:00:30Z', 'midnight'],
+            ['2031-01-01T16:01:00Z', 'evening'],
+            ['2031-01-02T12:31:00Z', 'undated-time'],
+            ['2031-01-02T16:00:00Z', 'later']
+        ]) {
+            const next = await nextSessions(c.sessions, [g], new Date(utc));
+            expect(next.get(g)._id).toBe(id);
+        }
+    });
+    test('lists the closest scheduled game for members of an active campaign', async () => {
+        const route = '/groups/' + g + '/sessions';
+        await expect(request('gm', route, { title: '錯誤', date: '2090-02-30' })).resolves.toMatchObject({
+            status: 400
+        });
+        await expect(
+            request('gm', route, { title: '錯誤', date: '2090-03-01', startTime: '24:00' })
+        ).resolves.toMatchObject({ status: 400 });
+        await c.sessions.updateOne({ _id: s }, { $set: { date: '1999-01-01' } });
+        await request('gm', route, { title: '較遠', date: '2090-06-02' });
+        const created = await request('gm', route, {
+            title: '下一場',
+            date: '2090-06-01',
+            startTime: '19:30'
+        });
+        const groupList = await request('player', '/groups');
+        expect(groupList.data[0].next).toMatchObject({
+            _id: created.data.id,
+            title: '下一場',
+            startTime: '19:30'
+        });
+        await expect(request('outsider', '/groups')).resolves.toMatchObject({ data: [] });
+        await c.campaigns.updateOne({ _id: g }, { $set: { status: '暫停' } });
+        const paused = await request('player', '/groups');
+        expect(paused.data[0].next).toBeNull();
+    });
+    test('keeps member RSVPs independent and requires reconfirmation after rescheduling', async () => {
+        await c.sessions.updateOne({ _id: s }, { $unset: { startTime: '', scheduleRevision: '' } });
+        const reply = (token, status, revision = 0) => request(token, base + '/rsvp', { status, revision });
+        const schedule = { date: '2026-12-03', startTime: '', revision: 0 };
+        await expect(request('player', base + '/schedule', schedule)).resolves.toMatchObject({
+            status: 403
+        });
+        await expect(reply('outsider', 'going')).resolves.toMatchObject({ status: 404 });
+        await expect(reply('player', 'invalid')).resolves.toMatchObject({ status: 400 });
+        await Promise.all([reply('gm', 'going'), reply('player', 'maybe')]);
+        await expect(reply('player', 'declined')).resolves.toMatchObject({
+            status: 200,
+            data: { myRsvp: 'declined' }
+        });
+        await expect(request('gm', base + '/schedule', schedule)).resolves.toMatchObject({ status: 204 });
+        const original = await request('player', base);
+        expect(original.data.rsvps).toEqual(
+            expect.arrayContaining([
+                { name: 'gm', status: 'going' },
+                { name: 'player', status: 'declined' }
+            ])
+        );
+        expect(original.data.rsvps).toHaveLength(2);
+        await expect(reply('player', '')).resolves.toMatchObject({
+            data: { myRsvp: '', rsvps: [{ name: 'gm', status: 'going' }] }
+        });
+        await request('player', base + '/note', { text: '保留這段筆記' });
+        await request('gm', base + '/recap', { draft: '公開的團錄', publish: true, public: true });
+        await c.campaigns.updateOne({ _id: g }, { $set: { public: true } });
+        const shared = await request(null, '/public/' + g);
+        expect(shared.data.sessions[0]).toEqual({
+            date: schedule.date,
+            title: '第一夜',
+            recap: '公開的團錄'
+        });
+        const changes = await Promise.all(
+            ['20:00', '21:00'].map((startTime) =>
+                request('gm', base + '/schedule', { ...schedule, startTime })
+            )
+        );
+        expect(changes.map((r) => r.status).sort()).toEqual([204, 409]);
+        await expect(reply('player', 'going')).resolves.toMatchObject({ status: 409 });
+        await expect(request('player', base)).resolves.toMatchObject({
+            data: { scheduleRevision: 1, myRsvp: '', rsvps: [], note: '保留這段筆記' }
+        });
+        await expect(reply('player', 'going', 1)).resolves.toMatchObject({ data: { myRsvp: 'going' } });
     });
     test('uses membership and ownership for private notes, linked cards, and public selections', async () => {
         await expect(request(null, base)).resolves.toMatchObject({ status: 401 });

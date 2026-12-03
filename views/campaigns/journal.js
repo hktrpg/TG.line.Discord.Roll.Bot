@@ -68,6 +68,12 @@
         ['forest', '繁林']
     ];
     const dateText = (d) => esc(d || '');
+    const rsvpLabels = { going: '可出席', maybe: '未確定', declined: '請假' };
+    const sessionWhen = (s) =>
+        dateText(s.date) + ' · ' + (s.startTime ? esc(s.startTime) + ' 香港時間' : '時間待定');
+    const scheduleFields = (date, time = '') =>
+        input('開團日期', 'date', date, true, 'date') +
+        input('開團時間（香港時間，可留空）', 'startTime', time, false, 'time');
     const art = (name) => `<img src="/campaigns/cover/${encodeURIComponent(name || 'atlas')}" alt="">`;
     const coverClass = (name) => (covers.some(([key]) => key === name) ? name : 'atlas');
     function coverPicker(selected = 'atlas') {
@@ -229,7 +235,7 @@
     }
     function card(g) {
         const link = '#/g/' + encodeURIComponent(g._id);
-        const last = g.latest;
+        const featured = g.next || g.latest;
         const poster = artworkFor('posters', campaignGenre(g.system), g._id);
         return `<article class="card theme-${coverClass(g.cover)}">
             <a class="folio-cover" href="${link}" aria-label="${esc(g.name)}"><img class="campaign-poster" width="800" height="1200" src="${poster}" alt="" loading="lazy" decoding="async">
@@ -237,8 +243,8 @@
             <div class="card-body">${statusTag(g.status)}<h3><a href="${link}">${esc(g.name)}</a></h3>
             ${g.characters.length > 0 ? `<p class="sub">${esc(g.characters.join('、'))}</p>` : ''}</div>
             ${
-                last
-                    ? `<a class="card-foot" href="${link}/s/${encodeURIComponent(last._id)}"><span><small>最近場次 · ${dateText(last.date)}</small><b>${esc(last.title)}</b></span><span aria-hidden="true">↗</span></a>`
+                featured
+                    ? `<a class="card-foot" href="${link}/s/${encodeURIComponent(featured._id)}"><span><small>${g.next ? '下次開團' : '最近場次'} · ${dateText(featured.date)}</small><b>${esc(featured.title)}</b></span><span aria-hidden="true">↗</span></a>`
                     : `<a class="card-foot" href="${link}"><span>開啟團誌</span><span aria-hidden="true">→</span></a>`
             }</article>`;
     }
@@ -260,6 +266,8 @@
     }
     function home() {
         const active = groups.filter((g) => g.status === '進行中').length;
+        const when = (g) => g.next.date + (g.next.startTime || '24:00') + g.next._id;
+        const upcoming = groups.filter((g) => g.next).sort((a, b) => when(a).localeCompare(when(b)))[0];
         app.innerHTML =
             hero(
                 '我的團',
@@ -267,6 +275,10 @@
                 undefined,
                 button('＋ 建立新團', 'new-group', '', 'primary') + button('加入團', 'join')
             ) +
+            (upcoming
+                ? `<a class="upcoming" href="#/g/${encodeURIComponent(upcoming._id)}/s/${encodeURIComponent(upcoming.next._id)}">
+                <span class="upcoming-label">下次開團</span><span><strong>${esc(upcoming.next.title)}</strong><small>${esc(upcoming.name)} · ${sessionWhen(upcoming.next)}</small></span><span aria-hidden="true">→</span></a>`
+                : '') +
             `<section class="library">${sectionHead('團誌收藏', `<label class="search"><span aria-hidden="true"></span><input type="search" id="search" aria-label="搜尋團或角色" placeholder="搜尋團或角色" value="${esc(search)}"></label>`)}
             <div class="filters" role="group" aria-label="團狀態">${['全部', '進行中', '暫停', '完結']
                 .map(
@@ -285,7 +297,7 @@
         const date = (s.date || '').split('-');
         return `<a class="entry" href="#/g/${encodeURIComponent(g._id)}/s/${encodeURIComponent(s._id)}"><time datetime="${dateText(s.date)}">
             <span>${esc(date[0])} · ${esc(date[1])} 月</span><b>${esc(date[2])}</b></time>
-            <span class="entry-copy"><strong>${esc(s.title)}</strong><small>${s.attendees?.length ? `${s.attendees.length} 位角色出席 · ` : ''}${s.published ? '已發布回顧' : '尚未發布回顧'}</small></span><span aria-hidden="true">→</span></a>`;
+            <span class="entry-copy"><strong>${esc(s.title)}</strong><small>${s.startTime ? esc(s.startTime) + ' 香港時間 · ' : ''}${s.attendees?.length ? `${s.attendees.length} 位角色出席 · ` : ''}${s.published ? '已發布回顧' : '尚未發布回顧'}</small></span><span aria-hidden="true">→</span></a>`;
     }
     function characterView(c, g) {
         return `<article class="character"><span class="initial" aria-hidden="true">${esc([...(c.name || '？')][0])}</span><div><h3>${esc(c.name)}</h3>
@@ -378,6 +390,33 @@
         if (updateUrl)
             history.replaceState(null, '', `#/g/${group._id}/s/${scene._id}/${selected.dataset.pane}`);
     }
+    function rsvpView(s) {
+        const replies = s.rsvps || [];
+        return `<div class="rsvp-row"><div><h2>出席回覆</h2><p class="sub">你的回覆 · ${rsvpLabels[s.myRsvp] || '尚未回覆'}</p></div>
+            <fieldset class="rsvp-choices" aria-label="我的出席回覆">${Object.entries(rsvpLabels)
+                .map(
+                    ([value, label]) =>
+                        `<button type="button" data-act="rsvp" data-id="${value}" aria-pressed="${s.myRsvp === value}">${label}</button>`
+                )
+                .join('')}
+                ${s.myRsvp ? button('撤回', 'rsvp', '', 'quiet') : ''}</fieldset></div>
+            ${
+                replies.length > 0
+                    ? `<details class="rsvp-list"><summary>查看團員回覆（${replies.length}）</summary><dl>${Object.entries(
+                          rsvpLabels
+                      )
+                          .map(([value, label]) => {
+                              const names = replies
+                                  .filter((r) => r.status === value)
+                                  .map((r) => esc(r.name));
+                              return names.length > 0
+                                  ? `<dt>${label}</dt><dd>${names.join('、')}</dd>`
+                                  : '';
+                          })
+                          .join('')}</dl></details>`
+                    : ''
+            }`;
+    }
     function scenePage() {
         const s = scene,
             g = group;
@@ -397,8 +436,9 @@
                 <div class="actions">${button('寫筆記', 'note', '', 'primary')}</div></section>`
         };
         app.innerHTML = `<nav class="crumb" aria-label="目前位置"><a href="#/">我的團</a><i>／</i><a href="#/g/${g._id}">${esc(g.name)}</a><i>／</i>場次</nav>
-            <div class="scene-head"><div><time datetime="${dateText(s.date)}">${dateText(s.date)}</time><h1>${esc(s.title)}</h1></div>
-            ${button('重新整理', 'refresh', '', 'quiet')}</div>
+            <div class="scene-head"><div><time datetime="${dateText(s.date)}">${sessionWhen(s)}</time><h1>${esc(s.title)}</h1></div>
+            <div class="scene-tools">${g.gm ? button('更改開團時間', 'reschedule') : ''}${button('重新整理', 'refresh', '', 'quiet')}</div></div>
+            <section id="rsvp-panel" aria-label="出席回覆">${rsvpView(s)}</section>
             <div class="scene-layout"><div class="workbench"><div class="tabs" role="tablist" aria-label="場次工具">
             ${panes.map(([id, label]) => `<button type="button" role="tab" id="tab-${id}" data-pane="${id}" aria-controls="pane-${id}">${label}</button>`).join('')}</div>
             ${panes.map(([id]) => `<div role="tabpanel" id="pane-${id}" tabindex="0" aria-labelledby="tab-${id}" hidden>${contents[id]}</div>`).join('')}</div>
@@ -620,15 +660,7 @@
                 return dialog(
                     '新增場次',
                     input('場次標題', 'title') +
-                        input(
-                            '日期',
-                            'date',
-                            new Date(Date.now() - new Date().getTimezoneOffset() * 60_000)
-                                .toISOString()
-                                .slice(0, 10),
-                            true,
-                            'date'
-                        ) +
+                        scheduleFields(new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10)) +
                         select('轉錄語言', 'locale', [
                             ['zh-HK', '香港粵語'],
                             ['zh-TW', '台灣華語']
@@ -644,6 +676,36 @@
                         location.hash = '/g/' + group._id + '/s/' + s.id;
                     }
                 );
+            case 'reschedule': {
+                const url = at() + '/schedule';
+                const revision = scene.scheduleRevision;
+                return dialog(
+                    '更改開團時間',
+                    scheduleFields(scene.date, scene.startTime) +
+                        '<p class="sub">更改日期或時間後，團員需要重新回覆出席。</p>',
+                    (f) => api(url, { ...Object.fromEntries(f), revision }),
+                    '儲存時間'
+                );
+            }
+            case 'rsvp': {
+                const panel = $('#rsvp-panel');
+                const choices = panel.querySelector('fieldset');
+                choices.disabled = true;
+                try {
+                    const result = await post('/rsvp', { status: id, revision: scene.scheduleRevision });
+                    if (!panel.isConnected) return;
+                    const open = panel.querySelector('details')?.open;
+                    Object.assign(scene, result);
+                    panel.innerHTML = rsvpView(scene);
+                    const list = panel.querySelector('details');
+                    if (list && open) list.open = true;
+                    (panel.querySelector('[aria-pressed="true"]') || panel.querySelector('button')).focus();
+                    notify(id ? '已儲存出席回覆' : '已撤回出席回覆');
+                } finally {
+                    choices.disabled = false;
+                }
+                return;
+            }
             case 'edit-recap':
                 return dialog(
                     '編輯劇情回顧',

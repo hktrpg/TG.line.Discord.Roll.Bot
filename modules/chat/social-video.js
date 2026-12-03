@@ -1,7 +1,7 @@
 "use strict";
 
 const { execFile } = require('node:child_process');
-const { rm, stat } = require('node:fs/promises');
+const { readFile, rm, stat } = require('node:fs/promises');
 const { constants, setPriority } = require('node:os');
 const { join } = require('node:path');
 const { promisify } = require('node:util');
@@ -302,6 +302,21 @@ function transcodeOptions(duration, maxBytes, audio, frameRate) {
     ];
 }
 
+// The extractor has already sorted formats by preference. Reserve space for MP4 muxing.
+function fittingTrackPair(formats, maxBytes) {
+    const size = f => Number(f.filesize || f.filesize_approx);
+    const candidates = formats.filter(f => f?.protocol === 'https' && typeof f.format_id === 'string'
+        && /^[\w.-]+$/.test(f.format_id) && size(f) > 0).reverse();
+    const audio = candidates.filter(f => f.ext === 'm4a' && f.vcodec === 'none' && /^(mp4a|aac)/.test(f.acodec));
+    const minAudio = audio.reduce((min, f) => Math.min(min, size(f)), Infinity);
+    const budget = maxBytes - 65_536;
+    const video = candidates.find(f => f.ext === 'mp4' && f.acodec === 'none' && /^(avc1|h264)/.test(f.vcodec)
+        && size(f) + minAudio <= budget);
+    if (!video) return null;
+    const track = audio.find(f => size(video) + size(f) <= budget);
+    return `bv[format_id=${video.format_id}]+ba[format_id=${track.format_id}]`;
+}
+
 async function downloadSocialVideo(link, directory, maxBytes, primary, { name = 'social-video.mp4', signal } = {}) {
     checkVideoDuration(primary?.duration);
     const input = join(directory, 'source.mp4');
@@ -339,25 +354,42 @@ async function downloadSocialVideo(link, directory, maxBytes, primary, { name = 
             await stagePostTracks(tracks, input, directory, maxBytes, ffmpeg, options);
         }
     } else {
-        const execution = runFile(ytDlp, [
+        const infoFile = join(directory, name + '.info.json');
+        const toolArgs = [
             '--ignore-config', '--no-cache-dir', '--no-plugin-dirs', '--use-extractors', link.extractor,
             '--skip-playlist-after-errors', '1', '--no-playlist', '--playlist-items', '1',
             '--no-progress', '--socket-timeout', '10', '--retries', '0', '--extractor-retries', '0',
-            '--limit-rate', '4M',
-            '--print', 'pre_process:HKTRPG_VIDEO %(duration)j %(is_live)j', '--no-simulate',
             '--match-filter', `!is_live & duration <=? ${MAX_DURATION}`, '--max-filesize', String(MAX_SOURCE_BYTES),
-            ...ffmpegArgs, '--format-sort', 'res:720', '--format', formats.join('/'),
-            '--merge-output-format', 'mp4', '--output', input, '--',
-            primary?.watchId ? 'https://www.facebook.com/watch/?v=' + primary.watchId : link.url,
-        ], { ...options, timeout: 45_000 });
-        const { stdout } = await watchVideoDownload(execution, directory).catch(error => {
+            ...ffmpegArgs, '--format-sort', 'res:720',
+        ];
+        const downloadSignal = downloadTimeout(45_000, signal);
+        const runDownloader = args => watchVideoDownload(runFile(ytDlp, [...toolArgs, ...args],
+            { ...options, signal: downloadSignal, timeout: 45_000 }), directory).catch(error => {
             checkDownloaderMetadata(error.stdout);
             if (/Requested format is not available/i.test(error.stderr ?? '')) {
                 throw new VideoRequestError(`來源沒有符合下載條件的 MP4 版本（來源上限 ${MAX_SOURCE_BYTES / MIB} MiB）。請試較小的影片或原始公開連結。`);
             }
             throw error;
         });
+        // Reuse the private scratch metadata for the download instead of extracting the page twice.
+        const { stdout } = await runDownloader([
+            '--skip-download', '--no-simulate', '--write-info-json', '--no-write-playlist-metafiles',
+            '--output', join(directory, name + '.%(ext)s'), '--print', 'pre_process:HKTRPG_VIDEO %(duration)j %(is_live)j',
+            '--', primary?.watchId ? 'https://www.facebook.com/watch/?v=' + primary.watchId : link.url,
+        ]);
         checkDownloaderMetadata(stdout);
+        const info = await stat(infoFile).catch(error => {
+            if (error.code !== 'ENOENT') throw error;
+        });
+        if (info && info.size <= 4 * MIB) {
+            const { formats: catalog } = JSON.parse(await readFile(infoFile, 'utf8'));
+            const pair = Array.isArray(catalog) && fittingTrackPair(catalog, maxBytes);
+            if (pair) formats.splice(2, 0, pair);
+        }
+        if (info) await runDownloader([
+            '--load-info-json', infoFile, '--limit-rate', '4M', '--format', formats.join('/'),
+            '--merge-output-format', 'mp4', '--output', input,
+        ]);
     }
     const source = await stat(input).catch(error => {
         if (error.code !== 'ENOENT') throw error;

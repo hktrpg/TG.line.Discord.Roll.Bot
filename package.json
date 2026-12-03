@@ -9,6 +9,7 @@
   },
   "main": "index.js",
   "scripts": {
+    "start:campaign-worker": "node scripts/campaign-worker.js",
     "postinstall": "node -e \"if (require('node:fs').existsSync('./scripts/setup-social-video.js')) require('./scripts/setup-social-video.js').run('postinstall')\"",
     "setup:social-video": "node scripts/setup-social-video.js",
     "check:social-video": "node scripts/setup-social-video.js --check",
@@ -71,6 +72,7 @@
   },
   "dependencies": {
     "@dice-roller/rpg-dice-roller": "5.3.2",
+    "@discordjs/voice": "0.19.2",
     "@line/bot-sdk": "^10.4.0",
     "@lunisolar/plugin-char8ex": "^0.2.5",
     "@lunisolar/plugin-fetalgod": "^0.1.4",
@@ -115,6 +117,7 @@
     "node-cache": "^5.1.2",
     "node-schedule": "^2.1.0",
     "openai": "^4.24.1",
+    "opusscript": "0.0.8",
     "pdf-parse": "^2.2.2",
     "pdf-to-png-converter": "^3.10.0",
     "plurk2": "https://github.com/zeteticl/node-plurk2.git#master",
@@ -130,7 +133,8 @@
     "whatsapp-web.js": "^1.34.7",
     "wikijs": "6.4.1",
     "winston": "^3.11.0",
-    "ws": "^8.21.0"
+    "ws": "^8.21.0",
+    "yauzl": "3.3.1"
   },
   "keywords": [
     "LeoLi",

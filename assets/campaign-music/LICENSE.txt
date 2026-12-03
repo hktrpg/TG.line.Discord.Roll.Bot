@@ -1,0 +1,5 @@
+Lantern (油燈下的線索), Footsteps (午夜追逐), Hearth (旅人營火) and Signal (失聯訊號)
+Original procedurally synthesized compositions and recordings for HKTRPG.
+The source score and synthesizer are in scripts/render-campaign-music.js.
+These recordings and scores are provided under the repository MIT License.
+No third-party samples are used.

@@ -319,6 +319,16 @@ www.get('*/favicon.ico', async (req, res) => {
     res.sendFile(path.join(process.cwd(), 'views/image', 'favicon.ico'));
 });
 www.use(favicon(path.join(process.cwd(), 'views/image', 'favicon.ico')));
+require('./campaign/router').mount(www, {
+    getDb: () => schema.accountPW.db.db,
+    identify: async token => {
+        const claims = security.verifyToken(token);
+        if (!claims || !/^[a-f\d]{24}$/i.test(claims.userId)) return null;
+        return schema.accountPW.findOne({ _id: claims.userId, userName: claims.userName }).select('id userName').lean();
+    },
+    cards: owner => owner ? schema.characterCard.find({ id: owner }).select('name').lean() : [],
+    rateLimit: ip => checkRateLimit('cardRead', ip)
+});
 www.use('/image', express.static(path.join(process.cwd(), 'views/image'), {
     maxAge: '7d'
 }));

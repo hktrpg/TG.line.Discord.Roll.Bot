@@ -51,7 +51,7 @@ const clientConfig = {
         ThreadManager: 0, // channel.threads
         ThreadMemberManager: 0, // threadchannel.members
         UserManager: 50, // client.users
-        VoiceStateManager: 0,// guild.voiceStates
+        VoiceStateManager: process.env.CAMPAIGN_VOICE === 'true' ? Infinity : 0,
 
         //GuildManager: 200, // roles require guilds
         //RoleManager: 200, // cache all roles
@@ -76,6 +76,7 @@ const clientConfig = {
     */
     intents: [
         GatewayIntentBits.Guilds,
+        ...(process.env.CAMPAIGN_VOICE === 'true' ? [GatewayIntentBits.GuildVoiceStates] : []),
         GatewayIntentBits.GuildMessages, 
         GatewayIntentBits.DirectMessages,
         GatewayIntentBits.GuildMessageReactions,
@@ -103,4 +104,4 @@ clientConfig.updateWithClient = function(client) {
     }
 };
 
-module.exports = clientConfig; 
+module.exports = clientConfig;

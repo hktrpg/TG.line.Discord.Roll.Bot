@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-Hant">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width,initial-scale=1" />
+        <title>跑團手帳 · HKTRPG</title>
+        <link rel="icon" href="/image/favicon.ico" />
+        <link rel="stylesheet" href="/campaigns/assets/journal.css" />
+        <script defer src="/socket.io/socket.io.js"></script>
+        <script defer src="/campaigns/assets/journal.js"></script>
+    </head>
+    <body>
+        <header class="mast">
+            <div class="wrap bar">
+                <a class="brand" href="/campaigns"
+                    ><span class="seal" aria-hidden="true">✧</span> HKTRPG <b>跑團手帳</b></a
+                >
+                <nav><a href="/home">骰子主頁</a><span id="account"></span></nav>
+            </div>
+        </header>
+        <main id="app" class="wrap" aria-busy="true"><p>讀取手帳中…</p></main>
+        <div role="status" id="message" hidden></div>
+        <dialog id="modal">
+            <form id="editor">
+                <div class="dialoghead">
+                    <h2 id="dialog-title"></h2>
+                    <button type="button" data-close aria-label="關閉">×</button>
+                </div>
+                <div id="fields"></div>
+                <div class="actions"><button class="primary" type="submit">儲存</button></div>
+            </form>
+        </dialog>
+        <footer class="wrap">HKTRPG <span>／</span> 跑團手帳</footer>
+    </body>
+</html>

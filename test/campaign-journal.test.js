@@ -1,0 +1,421 @@
+'use strict';
+
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+const { Readable } = require('node:stream');
+const { PassThrough } = require('node:stream');
+const { EventEmitter } = require('node:events');
+const Opus = require('opusscript');
+jest.mock('@discordjs/voice', () => ({
+    ...jest.requireActual('@discordjs/voice'),
+    joinVoiceChannel: jest.fn(),
+    entersState: jest.fn(async (connection) => connection)
+}));
+const express = require('express');
+const mongoose = require('mongoose');
+const { MongoMemoryServer } = require('mongodb-memory-server');
+const voice = require('@discordjs/voice');
+const { mount } = require('../modules/campaign/router');
+const { parseCaptions, rankTracks, BUILTINS, WEEK, collections } = require('../modules/campaign/domain');
+const { importUpload, location, prune } = require('../modules/campaign/media');
+const { workOnce, queueTranscription, azure } = require('../modules/campaign/jobs');
+const { command, SpeakerTrack, runtime } = require('../modules/campaign/voice');
+
+jest.setTimeout(100_000);
+
+describe('Discord audio and scene selection', () => {
+    test('keeps late arrivals and quiet gaps on the same session clock', () => {
+        const saved = [];
+        const track = new SpeakerTrack((wav, offset) => saved.push({ wav, offset }));
+        const frame = Buffer.alloc(640, 1);
+        track.append(frame, 12_000);
+        track.append(frame, 12_500);
+        track.append(frame, 75_200);
+        track.flush();
+        expect(saved.map((x) => x.offset)).toEqual([12_000, 75_200]);
+        expect(saved[0].wav.readUInt32LE(40)).toBe(16_640);
+        expect(saved[0].wav[1000]).toBe(0);
+        expect(saved[1].wav.length).toBe(684);
+    });
+    test('registers explicit participant consent and withdrawal', () => {
+        expect(command.toJSON().options.map((x) => x.name)).toEqual(
+            expect.arrayContaining(['bind', 'record', 'consent', 'withdraw', 'end', 'status'])
+        );
+    });
+    test('matches tension inside era and mood, flags a near match', () => {
+        expect(rankTracks(BUILTINS, '1920年代', '懸疑', 5)[0]).toMatchObject({
+            _id: 'footsteps',
+            exact: true
+        });
+        expect(rankTracks(BUILTINS, '1920年代', '懸疑', 1)[0]).toMatchObject({
+            _id: 'lantern',
+            exact: false
+        });
+    });
+    test('reads WebVTT and SRT, validates timestamps and preserves overlapping cues', () => {
+        expect(
+            parseCaptions(
+                'WEBVTT\n\n00:00.500 --> 00:01.800\n<v Kei>開門\n\n00:01.000 --> 00:02.000\n<v Lin>等等',
+                '玩家'
+            ).map((x) => [x.start, x.speaker])
+        ).toEqual([
+            [500, 'Kei'],
+            [1000, 'Lin']
+        ]);
+        expect(parseCaptions('1\n00:00:00,250 --> 00:00:01,500\n線索', 'GM')[0]).toMatchObject({
+            start: 250,
+            end: 1500,
+            text: '線索'
+        });
+        expect(() => parseCaptions('1\n00:00:02,000 --> 00:00:01,000\n倒流', 'GM')).toThrow();
+    });
+});
+
+describe('campaign HTTP and media worker integration', () => {
+    let mongod, connection, server, db, c, url, root, g, s, base;
+    const users = {
+        gm: { _id: 'gm', id: 'discord-gm', userName: 'gm' },
+        player: { _id: 'p', id: 'discord-p', userName: 'player' },
+        outsider: { _id: 'o', id: 'discord-o', userName: 'other' }
+    };
+    const original = {
+        CAMPAIGN_MEDIA_DIR: process.env.CAMPAIGN_MEDIA_DIR,
+        CAMPAIGN_MONTHLY_MINUTES: process.env.CAMPAIGN_MONTHLY_MINUTES,
+        CAMPAIGN_PILOT_IDS: process.env.CAMPAIGN_PILOT_IDS
+    };
+    async function request(token, route, body) {
+        const headers = token ? { Authorization: 'Bearer ' + token } : {};
+        if (body !== undefined) headers['content-type'] = 'application/json';
+        const response = await fetch(url + route, {
+            method: body === undefined ? 'GET' : 'POST',
+            headers,
+            body: body === undefined ? undefined : JSON.stringify(body)
+        });
+        const data = response.headers.get('content-type')?.includes('application/json')
+            ? await response.json()
+            : await response.text();
+        return { status: response.status, data };
+    }
+    beforeAll(async () => {
+        root = await fs.mkdtemp(path.join(os.tmpdir(), 'hktrpg-journal-test-'));
+        process.env.CAMPAIGN_MEDIA_DIR = root;
+        mongod = await MongoMemoryServer.create();
+        connection = await mongoose
+            .createConnection(mongod.getUri(), { runtimeAdapters: { os } })
+            .asPromise();
+        db = connection.db;
+        c = collections(db);
+        const app = express();
+        app.use(express.json());
+        mount(app, {
+            getDb: () => db,
+            identify: (t) => users[t],
+            cards: (id) => (id === 'discord-p' ? [{ _id: 'owned', name: '調查員' }] : [])
+        });
+        await new Promise((resolve) => {
+            server = app.listen(0, '127.0.0.1', resolve);
+        });
+        url = 'http://127.0.0.1:' + server.address().port + '/campaigns/api';
+    });
+    beforeEach(async () => {
+        const group = await request('gm', '/groups', { name: '午夜列車', system: 'CoC' });
+        g = group.data.id;
+        const session = await request('gm', '/groups/' + g + '/sessions', {
+            title: '第一夜',
+            date: '2026-12-03',
+            locale: 'zh-HK'
+        });
+        s = session.data.id;
+        base = '/groups/' + g + '/sessions/' + s;
+        const invite = await request('gm', '/groups/' + g + '/invite', {});
+        await request('player', '/join', { code: invite.data.code });
+        process.env.CAMPAIGN_PILOT_IDS = g;
+        process.env.CAMPAIGN_MONTHLY_MINUTES = '100';
+    });
+    afterEach(async () => {
+        if (db) for (const item of Object.values(c)) await item.deleteMany({});
+    });
+    afterAll(async () => {
+        if (server) await new Promise((resolve) => server.close(resolve));
+        if (connection) await connection.close();
+        if (mongod) await mongod.stop();
+        if (root) await fs.rm(root, { recursive: true, force: true });
+        for (const [key, value] of Object.entries(original)) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+        }
+    });
+    test('uses membership and ownership for private notes, linked cards, and public selections', async () => {
+        await expect(request(null, base)).resolves.toMatchObject({ status: 401 });
+        await expect(request('outsider', base)).resolves.toMatchObject({ status: 404 });
+        await expect(
+            request('player', base + '/recap', { draft: 'spoiler', publish: true })
+        ).resolves.toMatchObject({ status: 403 });
+        await expect(
+            request('player', '/groups/' + g + '/characters', { card: 'foreign', name: 'X' })
+        ).resolves.toMatchObject({ status: 403 });
+        const char = await request('player', '/groups/' + g + '/characters', {
+            card: 'owned',
+            bio: '探員',
+            canPublish: true
+        });
+        expect(char.status).toBe(201);
+        await request('gm', '/groups/' + g + '/characters/' + char.data.id + '/share', { shared: true });
+        await request('player', base + '/note', { text: '個人秘密' });
+        await expect(request('gm', base)).resolves.toMatchObject({ data: { note: '' } });
+        await request('gm', base + '/recap', { draft: '已找回車票', publish: true, public: true });
+        await request('gm', base + '/recap', { draft: '未揭露結局' });
+        await request('gm', '/groups/' + g + '/settings', {
+            name: '午夜列車',
+            system: 'CoC',
+            status: '進行中',
+            public: true
+        });
+        const shared = await request(null, '/public/' + g);
+        expect(shared.data.characters).toEqual([{ name: '調查員', bio: '探員' }]);
+        expect(shared.data.sessions).toEqual([
+            { title: '第一夜', date: '2026-12-03', recap: '已找回車票' }
+        ]);
+        expect(JSON.stringify(shared.data)).not.toContain('秘密');
+        await request('gm', base + '/recap', { draft: '未揭露結局', unshare: true });
+        await expect(request(null, '/public/' + g)).resolves.toMatchObject({ data: { sessions: [] } });
+    });
+    test('imports subtitles with no speech charge, corrects a cue, generates a draft', async () => {
+        const upload = await fetch(url + base + '/import?name=Lin.srt', {
+            method: 'POST',
+            headers: { Authorization: 'Bearer gm', 'Content-Type': 'application/octet-stream' },
+            body: '1\n00:00:01,500 --> 00:00:02,500\n我執起張車票。'
+        });
+        expect(upload.status).toBe(201);
+        const { data: cues } = await request('gm', base + '/cues');
+        expect(cues[0]).toMatchObject({ speaker: 'Lin', start: 1500 });
+        await expect(
+            request('gm', base + '/cues/' + cues[0]._id, { speaker: '林', text: '我拾起車票。' })
+        ).resolves.toMatchObject({ status: 204 });
+        await expect(request('gm', base + '/generate', {})).resolves.toMatchObject({ status: 202 });
+        await workOnce(c, { summarize: async (lines) => lines[0].speaker + '拾起車票。' });
+        await expect(request('gm', base)).resolves.toMatchObject({ data: { draft: '林拾起車票。' } });
+        expect(await c.budget.countDocuments()).toBe(0);
+    });
+    test('handles a Craig-style archive, audio conversion, resumable work and seven-day expiry', async () => {
+        const bytes = await fs.readFile(path.join(__dirname, 'fixtures/campaign/craig.zip'));
+        expect(
+            await importUpload(c, { _id: s, campaign: g }, 'Craig.zip', '', Readable.from([bytes]))
+        ).toEqual({ count: 2, hasCaptions: true });
+        await workOnce(c);
+        const m = await c.media.findOne({ state: 'ready' });
+        expect(m.duration).toBeGreaterThan(400);
+        await Promise.all([queueTranscription(c, g, s, [m._id]), queueTranscription(c, g, s, [m._id])]);
+        await expect(c.budget.findOne()).resolves.toMatchObject({ used: m.duration });
+        const fn = jest.fn(async () => [{ start: 100, end: 400, text: '測試語音' }]);
+        const adapters = { transcribe: fn, summarize: async () => '第一夜的回顧' };
+        await workOnce(c, adapters);
+        await workOnce(c, adapters);
+        const completed = await c.sessions.findOne({ _id: s });
+        expect(completed.draft).toBe('第一夜的回顧');
+        expect(fn).toHaveBeenCalledTimes(1);
+        await expect(request('outsider', '/media/' + m._id + '/audio')).resolves.toMatchObject({
+            status: 404
+        });
+        const playback = await fetch(url + '/media/' + m._id + '/audio', {
+            headers: { Authorization: 'Bearer player', Range: 'bytes=0-3' }
+        });
+        expect(playback.status).toBe(206);
+        expect(await playback.text()).toBe('fLaC');
+        await prune(c, new Date(Date.now() + WEEK + 1000));
+        await expect(request('player', '/media/' + m._id + '/audio')).resolves.toMatchObject({
+            status: 404
+        });
+        expect(await c.cues.countDocuments({ session: s })).toBe(2);
+        await expect(fs.stat(location(m._id, '.source'))).rejects.toMatchObject({ code: 'ENOENT' });
+    });
+    test('preserves the shared budget under concurrent submissions and blocks unlisted campaigns', async () => {
+        const ids = [randomUUID(), randomUUID()];
+        await c.media.insertMany(
+            ids.map((_id) => ({
+                _id,
+                campaign: g,
+                session: s,
+                state: 'ready',
+                duration: 45_000,
+                expires: new Date(Date.now() + WEEK)
+            }))
+        );
+        process.env.CAMPAIGN_MONTHLY_MINUTES = '1';
+        const results = await Promise.all(
+            ids.map((id) => request('gm', base + '/transcribe', { ids: [id] }))
+        );
+        expect(results.map((r) => r.status).sort()).toEqual([202, 429]);
+        process.env.CAMPAIGN_PILOT_IDS = '';
+        await expect(request('gm', base + '/transcribe', { ids })).resolves.toMatchObject({ status: 403 });
+    });
+    test('keeps an uncertain paid request pending and never resubmits it on a worker restart', async () => {
+        const audio = Readable.from([
+            await fs.readFile(path.join(__dirname, '../assets/campaign-music/hearth.ogg'))
+        ]);
+        await importUpload(c, { _id: s, campaign: g }, 'sample.ogg', '玩家', audio);
+        await workOnce(c);
+        const media = await c.media.findOne({ session: s });
+        await queueTranscription(c, g, s, [media._id]);
+        const transcribe = jest.fn(async () => {
+            throw new Error('Connection interrupted');
+        });
+        await workOnce(c, { transcribe });
+        expect(await workOnce(c, { transcribe })).toBe(false);
+        await expect(request('gm', base + '/retry/' + media._id, {})).resolves.toMatchObject({
+            status: 409
+        });
+        expect(transcribe).toHaveBeenCalledTimes(1);
+        await expect(c.media.findOne({ _id: media._id })).resolves.toMatchObject({
+            state: 'failed',
+            pending: 0
+        });
+    });
+    test('sends the selected locale and audio in the Azure multipart request and reads phrase offsets', async () => {
+        const file = location(randomUUID(), '.flac');
+        await fs.writeFile(file, 'sample');
+        const mock = jest.spyOn(globalThis, 'fetch').mockResolvedValue({
+            ok: true,
+            json: async () => ({
+                phrases: [{ offsetMilliseconds: 110, durationMilliseconds: 280, text: '車票' }]
+            })
+        });
+        try {
+            expect(
+                await azure(file, 'zh-HK', {
+                    CAMPAIGN_AZURE_RESOURCE: 'local-test',
+                    CAMPAIGN_AZURE_KEY: 'test-only'
+                })
+            ).toEqual([{ start: 110, end: 390, text: '車票' }]);
+            const [endpoint, options] = mock.mock.calls[0];
+            expect(endpoint).toContain(
+                'local-test.cognitiveservices.azure.com/speechtotext/transcriptions:transcribe'
+            );
+            expect(JSON.parse(options.body.get('definition'))).toEqual({ locales: ['zh-HK'] });
+            expect(options.body.get('audio').size).toBe(6);
+        } finally {
+            mock.mockRestore();
+        }
+    });
+    test('routes player controls only to a GM-owned active session and valid tracks', async () => {
+        const original = await fs.readFile(path.join(__dirname, '../assets/campaign-music/hearth.ogg'));
+        const meta = new URLSearchParams({
+            name: 'campfire.ogg',
+            title: '試團曲',
+            era: '現代',
+            mood: '平靜',
+            tension: '1'
+        });
+        const upload = await fetch(url + '/groups/' + g + '/music?' + meta, {
+            method: 'POST',
+            headers: {
+                Authorization: 'Bearer gm',
+                'Content-Type': 'application/octet-stream'
+            },
+            body: original
+        });
+        expect(upload.status).toBe(201);
+        const { id: track } = await upload.json();
+        const songs = await request('player', '/groups/' + g + '/music?' + meta);
+        expect(songs.data[0]).toMatchObject({ _id: track, exact: true, title: '試團曲' });
+        await expect(
+            request('gm', base + '/player', { action: 'play', track: 'lantern' })
+        ).resolves.toMatchObject({ status: 409 });
+        await c.live.insertOne({
+            _id: 'guild',
+            session: s,
+            expires: new Date(Date.now() + 60_000),
+            commands: []
+        });
+        await expect(
+            request('player', base + '/player', { action: 'play', track: 'lantern' })
+        ).resolves.toMatchObject({ status: 403 });
+        await expect(
+            request('gm', base + '/player', { action: 'play', track: 'another-campaign-file' })
+        ).resolves.toMatchObject({ status: 404 });
+        await expect(
+            request('gm', base + '/player', { action: 'play', track: 'lantern' })
+        ).resolves.toMatchObject({ status: 202 });
+        await expect(c.live.findOne()).resolves.toMatchObject({
+            commands: [{ action: 'play', track: 'lantern' }]
+        });
+    });
+    test('binds once, captures two opted-in Opus streams during music, withdraws and handles a disconnect', async () => {
+        const controller = runtime(() => db);
+        const streams = new Map();
+        const connection = new EventEmitter();
+        connection.state = { status: 'ready' };
+        connection.receiver = {
+            subscribe: jest.fn((id) => {
+                const stream = new PassThrough({ objectMode: true });
+                streams.set(id, stream);
+                return stream;
+            })
+        };
+        connection.subscribe = jest.fn();
+        connection.destroy = jest.fn(() => {
+            connection.state.status = 'destroyed';
+        });
+        voice.joinVoiceChannel.mockReturnValue(connection);
+        const channel = { id: 'table', type: 2, send: jest.fn(async () => {}) };
+        const pair = await request('gm', base + '/pair', {});
+        const interact = async (id, action) => {
+            const i = {
+                guildId: 'guild',
+                guild: { voiceAdapterCreator: {} },
+                user: { id },
+                inGuild: () => true,
+                member: {
+                    id,
+                    user: { id, bot: false },
+                    displayName: id,
+                    voice: { channel, channelId: channel.id }
+                },
+                options: { getString: () => pair.data.code, getSubcommand: () => action },
+                deferReply: jest.fn(),
+                editReply: jest.fn()
+            };
+            await controller.handle(i);
+            return i.editReply.mock.calls[0][0];
+        };
+        const opus = new Opus(16_000, 1, Opus.Application.AUDIO);
+        try {
+            await interact('keeper', 'bind');
+            expect(connection.subscribe).toHaveBeenCalledTimes(1);
+            await expect(c.sessions.findOne({ _id: s })).resolves.not.toHaveProperty('pair');
+            await interact('keeper', 'record');
+            expect(streams.size).toBe(0);
+            await interact('first', 'consent');
+            const encoded = Buffer.from(opus.encode(Buffer.alloc(640, 5), 320));
+            streams.get('first').write(encoded);
+            await interact('late', 'consent');
+            streams.get('late').write(encoded);
+            await request('gm', base + '/player', { action: 'play', track: 'footsteps' });
+            const deadline = Date.now() + 5000;
+            let live = await c.live.findOne({ _id: 'guild' });
+            while (!live.playing && Date.now() < deadline) {
+                await new Promise((resolve) => setTimeout(resolve, 100));
+                live = await c.live.findOne({ _id: 'guild' });
+            }
+            expect(live.playing).toBe('footsteps');
+            expect(connection.receiver.subscribe.mock.calls.map((x) => x[0])).toEqual(['first', 'late']);
+            await interact('first', 'withdraw');
+            expect(streams.get('first').destroyed).toBe(true);
+            streams.get('late').write(encoded);
+            connection.emit(voice.VoiceConnectionStatus.Disconnected);
+            await controller.shutdown();
+            expect(await c.live.countDocuments()).toBe(0);
+            const files = await c.media.find({ session: s }).toArray();
+            expect(files.map((x) => x.speaker).sort()).toEqual(['first', 'late']);
+            for (const file of files) {
+                const bytes = await fs.readFile(location(file._id, '.source'));
+                expect(bytes.toString('ascii', 0, 4)).toBe('RIFF');
+            }
+        } finally {
+            opus.delete();
+            await controller.shutdown();
+        }
+    });
+});

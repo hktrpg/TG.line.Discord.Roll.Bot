@@ -354,6 +354,9 @@ const buttonStyles = [ButtonStyle.Danger, ButtonStyle.Primary, ButtonStyle.Secon
 const SIX_MONTH = 30 * 24 * 60 * 60 * 1000 * 6;
 const discordClientConfig = require('../config/discord_client');
 const client = new Client(discordClientConfig);
+const campaignVoice = process.env.CAMPAIGN_VOICE === 'true'
+    ? require('../campaign/voice').runtime(() => schema.accountPW.db.db) : null;
+if (campaignVoice) client.on('voiceStateUpdate', campaignVoice.voiceChange);
 client.on('clientReady', () => {
 	discordClientConfig.updateWithClient(client);
 });
@@ -1240,6 +1243,10 @@ client.prependListener('interactionCreate', async message => {
 	try {
 		if (isShuttingDown) return;
 		if (message.user && message.user.bot) return;
+		if (campaignVoice && message.isChatInputCommand?.() && message.commandName === 'campaign') {
+			await campaignVoice.handle(message);
+			return;
+		}
 		if (message.isChatInputCommand?.() && message.commandName === 'chatroom') {
 			await chatroomRuntime.handleInteraction(message);
 			return;
@@ -2508,6 +2515,7 @@ async function gracefulShutdown(signal = 'unknown', source = 'unknown', detail =
 
 	try {
 		// Notify health monitor
+		await campaignVoice?.shutdown();
 		healthMonitor.emit('shutdown', { signal, source, detail, timestamp: new Date() });
 
 		if (inFlightTasks.size > 0) {

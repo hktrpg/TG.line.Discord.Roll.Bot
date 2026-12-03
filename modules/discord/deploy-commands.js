@@ -158,6 +158,9 @@ async function loadingSlashCommands() {
 
             // Ensure clean state
             commands = [];
+            if (process.env.CAMPAIGN_VOICE === 'true') {
+                pushArraySlashCommands([{ data: require('../campaign/voice').command }]);
+            }
 
             const commandFiles = fs.readdirSync('./roll/').filter(file => file.endsWith('.js'));
             for (const file of commandFiles) {

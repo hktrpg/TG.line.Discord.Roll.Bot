@@ -107,6 +107,7 @@ function cloneReplyTarget(replyTarget, userid) {
 		wwwMessage: replyTarget.wwwMessage || null,
 		privatemsg: replyTarget.privatemsg || 0,
 		telegramGms: replyTarget.telegramGms,
+		lineGmIds: replyTarget.lineGmIds?.slice(),
 		threadId: replyTarget.threadId,
 		displaynameDiscord: replyTarget.displaynameDiscord || null,
 		isInteraction,

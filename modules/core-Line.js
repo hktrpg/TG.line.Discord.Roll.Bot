@@ -4,6 +4,7 @@ if (!process.env.LINE_CHANNEL_ACCESSTOKEN || !process.env.LINE_CHANNEL_SECRET) {
 }
 const port = process.env.LINEPORT || 20_831;
 const fs = require('fs');
+const { randomUUID } = require('node:crypto');
 const https = require('https');
 const http = require('http');
 const line = require('@line/bot-sdk');
@@ -156,9 +157,6 @@ let handleEvent = async function (event) {
 	let userid = event.source.userId || '',
 		displayname = '',
 		titleName = '';
-	let TargetGMTempID = [];
-	let TargetGMTempdiyName = [];
-	let TargetGMTempdisplayname = [];
 	if (userid) {
 		const profile = await getUserProfile(event, userid);
 		displayname = (profile && profile.displayName) ? profile.displayName : '';
@@ -178,10 +176,13 @@ let handleEvent = async function (event) {
 	let rplyVal = {};
 	let didParse = false;
 	// replyToken expires quickly — drain uses Push API (SendToId), not replyToken.
+	const gms = privatemsg > 1 ? await darkRolling.getCurrentGroupGms(roomorgroupid) : [];
 	const lineReplyTarget = {
 		botname: 'Line',
 		targetId: roomorgroupid || userid,
 		chatId: roomorgroupid || userid,
+		privatemsg,
+		lineGmIds: gms.map(gm => gm.userid),
 		userid,
 	};
 	if (channelKeyword != '' && trigger == channelKeyword.toString().toLowerCase()) {
@@ -247,95 +248,20 @@ let handleEvent = async function (event) {
 	if (!rplyVal.text) {
 		return;
 	}
-	if (privatemsg > 1 && process.env.mongoURL) {
-		let groupInfo = await privateMsgFinder(roomorgroupid) || [];
-		for (const item of groupInfo) {
-			TargetGMTempID.push(item.userid);
-			TargetGMTempdiyName.push(item.diyName);
-			TargetGMTempdisplayname.push(item.displayname);
+	if (privatemsg) {
+		for (const message of privateRollMessages(privatemsg, userid, roomorgroupid, displayname, gms, rplyVal.text, t)) {
+			if (message.to === roomorgroupid) replyMessagebyReplyToken(event, message.text);
+			else SendToId(message.to, message.text);
 		}
-		//當是私訊模式1-3時
+		return;
 	}
-
-
-	switch (true) {
-		case privatemsg == 1: {
-			// 輸入dr  (指令) 私訊自己
-			if (roomorgroupid && userid) {
-				replyMessagebyReplyToken(event, displayname
-					? t('platform.dark_roll.dr_self_with_name', { displayname })
-					: t('platform.dark_roll.dr_self_no_name'));
-			}
-			if (userid) {
-				const text = displayname
-					? t('platform.dark_roll.dm_prefix', { displayname }) + rplyVal.text
-					: rplyVal.text;
-				SendToId(userid, text);
-			}
-			break;
-		}
-		case privatemsg == 2: {
-			//輸入ddr(指令) 私訊GM及自己
-			//房間訊息
-			if (roomorgroupid) {
-				let targetGMNameTemp = "";
-				for (let i = 0; i < TargetGMTempID.length; i++) {
-					targetGMNameTemp = targetGMNameTemp + ", " + (TargetGMTempdiyName[i] || "@" + TargetGMTempdisplayname[i]);
-				}
-				replyMessagebyReplyToken(event, displayname
-					? t('platform.dark_roll.ddr_in_progress_self_with_name', { displayname, targets: targetGMNameTemp })
-					: t('platform.dark_roll.ddr_in_progress_self_no_name', { targets: targetGMNameTemp }));
-			}
-
-			//有名字就顯示
-			if (displayname) {
-				rplyVal.text = t('platform.dark_roll.dm_prefix', { displayname }) + rplyVal.text;
-			}
-			//傳給自己
-			SendToId(userid, rplyVal.text);
-			for (const element of TargetGMTempID) {
-				if (userid != element) {
-					SendToId(element, rplyVal.text);
-				}
-			}
-			break;
-		}
-		case privatemsg == 3: {
-			//輸入dddr(指令) 私訊GM
-			//如在房中
-			if (roomorgroupid) {
-				let targetGMNameTemp = "";
-				for (let i = 0; i < TargetGMTempID.length; i++) {
-					targetGMNameTemp = targetGMNameTemp + " " + (TargetGMTempdiyName[i] || "@" + TargetGMTempdisplayname[i])
-				}
-				replyMessagebyReplyToken(event, displayname
-					? t('platform.dark_roll.dddr_in_progress_with_name', { displayname, targets: targetGMNameTemp })
-					: t('platform.dark_roll.dddr_in_progress_no_name', { targets: targetGMNameTemp }));
-			}
-			if (displayname) {
-				rplyVal.text = t('platform.dark_roll.dm_prefix', { displayname }) + rplyVal.text;
-			}
-			for (const element of TargetGMTempID) {
-				SendToId(element, rplyVal.text);
-			}
-			break;
-		}
-		default: {
-			if (displayname && rplyVal && rplyVal.type != 'image') {
-				//285083923223
-				displayname = "@" + displayname;
-				displayname += (candle.checker(userid)) ? ' ' + candle.checker(userid) : '';
-				displayname += (rplyVal.statue) ? ' ' + rplyVal.statue + '\n' : "\n";
-				rplyVal.text = displayname + rplyVal.text;
-			}
-			if (roomorgroupid) {
-				return replyMessagebyReplyToken(event, rplyVal);
-			} else if (userid) {
-				return replyMessagebyReplyToken(event, rplyVal);
-			}
-			break;
-		}
+	if (displayname && rplyVal.type !== 'image') {
+		displayname = '@' + displayname;
+		displayname += candle.checker(userid) ? ' ' + candle.checker(userid) : '';
+		displayname += rplyVal.statue ? ' ' + rplyVal.statue + '\n' : '\n';
+		rplyVal.text = displayname + rplyVal.text;
 	}
+	if (roomorgroupid || userid) return replyMessagebyReplyToken(event, rplyVal);
 	return;
 	} catch (error) {
 		console.error('[Line] handleEvent error:', error.message);
@@ -586,20 +512,66 @@ function SendToId(targetid, Reply) {
 	});
 }
 
-deferQueue.registerDeliverer('Line', async (job, result) => {
-	const text = result?.text || '';
-	const levelUp = result?.LevelUp || '';
-	const targetId = job.replyTarget?.targetId
-		|| job.replyTarget?.chatId
-		|| job.params?.groupid
-		|| job.userid;
-	if (!targetId) return;
-	const body = levelUp && text ? `${levelUp}\n${text}` : (levelUp || text);
-	if (body) SendToId(targetId, body);
-});
-async function privateMsgFinder(channelid) {
-	return darkRolling.getGroupGms(channelid);
+function privateRollMessages(mode, userid, groupid, displayname, gms, text, t) {
+	const noticeKeys = [
+		null,
+		displayname ? 'dr_self_with_name' : 'dr_self_no_name',
+		displayname ? 'ddr_in_progress_self_with_name' : 'ddr_in_progress_self_no_name',
+		displayname ? 'dddr_in_progress_with_name' : 'dddr_in_progress_no_name',
+	];
+	if (!noticeKeys[mode]) throw new Error('Unknown LINE private roll mode');
+	const validGms = gms.filter(gm => /^U[\da-f]{32}$/i.test(gm.userid));
+	const messages = [];
+	if (groupid && (mode !== 1 || userid)) {
+		const targets = validGms.map(gm => gm.diyName || '@' + gm.displayname).join(', ');
+		messages.push({ to: groupid, text: t('platform.dark_roll.' + noticeKeys[mode], { displayname, targets }) });
+	}
+	const recipients = new Set(mode > 1 ? validGms.map(gm => gm.userid) : []);
+	if (mode !== 3 && /^U[\da-f]{32}$/i.test(userid)) recipients.add(userid);
+	const dm = displayname ? t('platform.dark_roll.dm_prefix', { displayname }) + text : text;
+	for (const to of recipients) messages.push({ to, text: dm });
+	return messages;
 }
+
+// LINE may accept a push even when the acknowledgement is lost. Keep the same
+// request body and retry key for each recipient until the queue finishes.
+async function pushQueuedMessage(progress, { to, text }) {
+	let entry = progress.get(to);
+	if (!entry) {
+		entry = { key: randomUUID(), request: { to, messages: HandleMessage(text) } };
+		progress.set(to, entry);
+	}
+	if (entry.done) return;
+	try {
+		await client.pushMessage(entry.request, entry.key);
+	} catch (error) {
+		const accepted = error.status === 409 && error.headers?.get?.('x-line-accepted-request-id');
+		if (!accepted) {
+			if (![400, 403, 404].includes(error.status)) throw error;
+			console.warn(`[Line] queued push rejected for recipient (HTTP ${error.status})`);
+		}
+	}
+	entry.done = true;
+}
+
+deferQueue.registerDeliverer('Line', async (job, result) => {
+	const { privatemsg, lineGmIds = [], targetId, chatId, userid } = job.replyTarget || {};
+	const { groupid, displayname, locale } = job.params || {};
+	const body = [result?.LevelUp, result?.text].filter(Boolean).join('\n');
+	if (!body) return;
+	const progress = result._deferDropped ? new Map() : (job.lineDelivery ||= new Map());
+	if (!privatemsg || result._deferDropped) {
+		const to = targetId || chatId || groupid || job.userid;
+		if (to) await pushQueuedMessage(progress, { to, text: body });
+		return;
+	}
+	const current = privatemsg > 1 ? await darkRolling.getCurrentGroupGms(groupid) : [];
+	const gms = current.filter(gm => lineGmIds.includes(gm.userid));
+	const messages = privateRollMessages(privatemsg, userid, groupid, displayname, gms, body, i18n.createTranslator(locale));
+	const sent = await Promise.allSettled(messages.map(message => pushQueuedMessage(progress, message)));
+	const failed = sent.find(attempt => attempt.status === 'rejected');
+	if (failed) throw failed.reason;
+});
 async function nonDice(event) {
 	try {
 		await courtMessage({ result: "", botname: "Line", inputStr: "" });

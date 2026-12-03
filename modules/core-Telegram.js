@@ -28,12 +28,15 @@ deferQueue.registerDeliverer('Telegram', async (job, result) => {
 		});
 	}
 	const parts = [];
+	const topic = job.replyTarget?.threadId ? { message_thread_id: job.replyTarget.threadId } : undefined;
 	if (levelUp) {
 		const display = job.params?.displayname || '';
 		const statue = result?.statue ? ` ${result.statue}` : '';
-		parts.push(...telegramTextChunks(`@${display}${statue}\n\t\t${levelUp}`).map(chunk => ({ chunk })));
+		parts.push(...telegramTextChunks(`@${display}${statue}\n\t\t${levelUp}`).map(chunk => ({ chunk, opts: topic })));
 	}
-	const opts = job.replyTarget?.messageId ? { reply_to_message_id: job.replyTarget.messageId } : undefined;
+	const opts = job.replyTarget?.messageId
+		? { ...topic, reply_parameters: { message_id: job.replyTarget.messageId, allow_sending_without_reply: true } }
+		: topic;
 	if (text) parts.push(...telegramTextChunks(text).map(chunk => ({ chunk, opts })));
 	const progress = result._deferDropped ? {} : job;
 	await sendTelegramParts(chatId, parts, progress);
@@ -147,7 +150,7 @@ TGclient.on('message:text', (ctx) => {
 
         // After message arrives, automatically jump to analytics.js for dice group analysis
         // If you want to add or modify dice groups, just modify the conditions in analytics.js and the dice group files in ROLL, then add explanations in HELP.JS.
-        const groupGms = privatemsg > 1 ? await darkRolling.getGroupGms(groupid) : undefined;
+        const groupGms = privatemsg > 1 ? await darkRolling.getCurrentGroupGms(groupid) : undefined;
         const tgReplyTarget = {
             botname: 'Telegram',
             chatId: groupid || ctx.chat?.id || userid,
@@ -249,7 +252,7 @@ TGclient.on('message:text', (ctx) => {
         // LevelUp function
         if (groupid && rplyVal && rplyVal.LevelUp) {
             let text = `@${displayname}${(rplyVal.statue) ? ' ' + rplyVal.statue : ''}${(candle.checker(userid)) ? ' ' + candle.checker(userid) : ''}\n\t\t${rplyVal.LevelUp}`
-            SendToId(groupid, text, options);
+            await SendToId(groupid, text, options);
 
         }
 
@@ -283,7 +286,7 @@ async function sendPrivateRoll({ target, groupid, displayname, t, text, levelUp,
     const mode = target.privatemsg;
     let currentGmIds;
     if (recheckGms && mode > 1) {
-        const currentGms = await darkRolling.getGroupGms(groupid);
+        const currentGms = await darkRolling.getCurrentGroupGms(groupid);
         currentGmIds = new Set(currentGms.map(gm => String(gm.userid)));
     }
     const gms = (target.telegramGms || []).filter(gm => /^[1-9]\d*$/.test(String(gm.userid))

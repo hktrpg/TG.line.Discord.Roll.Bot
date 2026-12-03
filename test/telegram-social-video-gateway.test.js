@@ -54,7 +54,7 @@ async function runTelegramCommand(deliver, failUpload = false, text = '.video ' 
             parseInput: async (params, { replyTarget }) => { parsed.resolve({ params, replyTarget }); return { deferred: true }; },
         },
         './roll-worker/defer-queue': { registerDeliverer: (_platform, fn) => { deliverQueued = fn; } },
-        './roll-worker/dark-rolling': { getGroupGms: async () => deferredTest.gms },
+        './roll-worker/dark-rolling': { getCurrentGroupGms: async () => deferredTest.gms },
         './chat/social-video': { handleSocialVideo(input) {
             if (!deliver) return Promise.resolve(false);
             const task = Promise.resolve().then(() => deliver(input));
@@ -103,6 +103,19 @@ test.each([2, 5])('Telegram awaits all %i chunks and resumes after the last ackn
             await expect(sending).rejects.toThrow('send failed');
             await deliver(job, result);
             expect(calls.map(c => c.payload.text)).toEqual([chunks[0], chunks[1], ...chunks.slice(1)]);
+        },
+    });
+});
+
+test('deferred roll, level-up and drop notice go to the original Telegram topic', async () => {
+    await runTelegramCommand(null, false, '1d6', null, {
+        command: true,
+        onSend() {},
+        async run(deliver, calls, job) {
+            await deliver(job, { LevelUp: 'new level', text: 'X'.repeat(2001) });
+            await deliver(job, { _deferDropped: 'expire', text: 'expired' });
+            expect(calls.map(c => c.payload.message_thread_id)).toEqual([10, 10, 10, 10]);
+            expect(calls.slice(1).every(c => c.payload.reply_parameters?.message_id === 500)).toBe(true);
         },
     });
 });

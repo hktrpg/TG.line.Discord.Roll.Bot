@@ -29,12 +29,22 @@ async function getGroupGms(groupid) {
 	return groupInfo?.trpgDarkRollingfunction || [];
 }
 
+// Check the current membership before disclosing a private roll. A failed
+// database read must propagate so pending delivery can retry safely.
+async function getCurrentGroupGms(groupid) {
+	if (!groupid || !process.env.mongoURL) return [];
+	const { trpgDarkRolling } = require('../db/schema');
+	const group = await trpgDarkRolling.findOne({ groupid: String(groupid) }, { trpgDarkRollingfunction: 1 }).lean();
+	return group?.trpgDarkRollingfunction || [];
+}
+
 function invalidateCache() {
 	cache = { at: 0, list: null };
 }
 
 module.exports = {
 	getGroupGms,
+	getCurrentGroupGms,
 	invalidateCache,
 	loadAll,
 };

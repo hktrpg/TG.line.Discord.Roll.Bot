@@ -53,6 +53,17 @@ describe('roll-worker defer-queue', () => {
 		expect(deferQueue.size()).toBe(0);
 	});
 
+	it('preserves LINE private mode and the original GM IDs on replay', async () => {
+		const target = { botname: 'Line', targetId: 'room', userid: 'roller', privatemsg: 3, lineGmIds: ['gm-a'] };
+		expect(deferQueue.enqueue({ reason: 'transport', params: { userid: 'roller' }, replyTarget: target }).ok).toBe(true);
+		target.lineGmIds.push('gm-b');
+		const deliver = jest.fn();
+		deferQueue.registerDeliverer('Line', deliver);
+		deferQueue.setReplayFn(async () => ({ text: 'roll' }));
+		await deferQueue.tryDrain();
+		expect(deliver.mock.calls[0][0].replyTarget).toMatchObject({ privatemsg: 3, lineGmIds: ['gm-a'] });
+	});
+
 	it('enqueues and respects per-user cap', () => {
 		const target = { botname: 'Telegram', chatId: 'c1', userid: 'u1' };
 		expect(deferQueue.enqueue({

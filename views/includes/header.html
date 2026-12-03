@@ -1,4 +1,37 @@
-<nav class="navbar navbar-expand-lg navbar-light bg-light">
+<style>
+    .site-navbar .navbar-brand {
+        min-width: 0;
+        max-width: calc(100% - 4.5rem);
+    }
+    .site-navbar .navbar-brand .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: .25rem;
+        max-width: 100%;
+    }
+    .site-navbar #title {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .site-navbar .navbar-brand .iconify {
+        flex-shrink: 0;
+    }
+    @media (min-width: 992px) {
+        .site-navbar.navbar,
+        #header .site-navbar.navbar {
+            padding-inline: 1rem;
+        }
+        #navbarNavAltMarkup .navbar-nav .nav-link {
+            margin: 0;
+            padding: .5rem;
+        }
+        .site-navbar .navbar-brand {
+            width: clamp(12rem, 23vw, 16rem);
+        }
+    }
+</style>
+<nav class="site-navbar navbar navbar-expand-lg navbar-light bg-light">
     <a class="navbar-brand" href="/home">
         <span class="badge badge-pill badge-danger">
             <span id="title"></span>
@@ -13,7 +46,7 @@
         <span class="navbar-toggler-icon"></span>
     </button>
     <div class="collapse navbar-collapse" id="navbarNavAltMarkup">
-        <div class="navbar-nav">
+        <div class="navbar-nav align-items-lg-center text-nowrap">
             <a class="nav-item nav-link active" href="/home" data-www-i18n="nav_home">主頁</a>
 
             <li class="nav-item dropdown">

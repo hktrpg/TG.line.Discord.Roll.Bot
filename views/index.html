@@ -1475,10 +1475,15 @@
             #header .navbar-toggler {
                 margin-right: 10px;
             }
+        }
 
+        /* Bootstrap keeps the menu collapsed until the 992px breakpoint. */
+        @media (max-width: 991.98px) {
             #header .navbar-collapse {
                 position: absolute;
-                top: 60px;
+                top: 100%;
+                max-height: calc(100dvh - var(--header-height));
+                overflow-y: auto;
                 left: 0;
                 right: 0;
                 background: var(--card-bg);
@@ -1512,7 +1517,9 @@
             #header .dropdown-item {
                 padding: 8px 0;
             }
+        }
 
+        @media (max-width: 768px) {
             /* Keep shell layout on mobile — no extra top offset */
             .app-container {
                 margin-top: 0;
@@ -1537,7 +1544,7 @@
                 position: relative;
                 height: var(--header-height);
                 min-height: var(--header-height);
-                padding: 0 5px;
+                padding: 0;
             }
 
             .app-container {

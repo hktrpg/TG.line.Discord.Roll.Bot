@@ -147,13 +147,13 @@ TGclient.on('message:text', (ctx) => {
 
         // After message arrives, automatically jump to analytics.js for dice group analysis
         // If you want to add or modify dice groups, just modify the conditions in analytics.js and the dice group files in ROLL, then add explanations in HELP.JS.
+        const groupGms = privatemsg > 1 ? await darkRolling.getGroupGms(groupid) : undefined;
         const tgReplyTarget = {
             botname: 'Telegram',
             chatId: groupid || ctx.chat?.id || userid,
             threadId: options.message_thread_id,
             privatemsg,
-            telegramGms: privatemsg > 1 ? (await darkRolling.getGroupGms(groupid)).map(({ userid, displayname, diyName }) =>
-                ({ userid, displayname, diyName })) : undefined,
+            telegramGms: groupGms?.map(({ userid, displayname, diyName }) => ({ userid, displayname, diyName })),
             messageId: ctx.message?.message_id || null,
             userid,
         };
@@ -281,10 +281,13 @@ async function sendTelegramParts(chatId, parts, progress = {}) {
 
 async function sendPrivateRoll({ target, groupid, displayname, t, text, levelUp, recheckGms = false, progress = new Map() }) {
     const mode = target.privatemsg;
-    const currentGms = recheckGms && mode > 1
-        ? new Set((await darkRolling.getGroupGms(groupid)).map(gm => String(gm.userid))) : null;
+    let currentGmIds;
+    if (recheckGms && mode > 1) {
+        const currentGms = await darkRolling.getGroupGms(groupid);
+        currentGmIds = new Set(currentGms.map(gm => String(gm.userid)));
+    }
     const gms = (target.telegramGms || []).filter(gm => /^[1-9]\d*$/.test(String(gm.userid))
-        && (!currentGms || currentGms.has(String(gm.userid))));
+        && (!currentGmIds || currentGmIds.has(String(gm.userid))));
     const recipients = new Set(mode > 1 ? gms.map(gm => String(gm.userid)) : []);
     if ((mode === 1 || mode === 2) && /^[1-9]\d*$/.test(String(target.userid))) recipients.add(String(target.userid));
     const sends = [];
@@ -307,7 +310,8 @@ async function sendPrivateRoll({ target, groupid, displayname, t, text, levelUp,
         const dm = t('platform.dark_roll.dm_prefix', { displayname }) + text;
         for (const id of recipients) send(id, [dm]);
     }
-    const failed = (await Promise.allSettled(sends)).find(result => result.status === 'rejected');
+    const results = await Promise.allSettled(sends);
+    const failed = results.find(result => result.status === 'rejected');
     if (failed) throw failed.reason;
 }
 

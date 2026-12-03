@@ -45,7 +45,8 @@ test('retains legacy string numbers and reserves typed numeric owners before fil
     ].map(row => ({ ...row, userID: 'legacy' })));
     const rows = await listNames(names, 'legacy');
     expect(rows.map(row => row.serial)).toEqual([1, 2, 3, 5, 4, 6]);
-    expect((await listNames(names, 'legacy')).map(row => row.serial)).toEqual(rows.map(row => row.serial));
+    const reloaded = await listNames(names, 'legacy');
+    expect(reloaded.map(row => row.serial)).toEqual(rows.map(row => row.serial));
 });
 
 test('keeps exactly the newest 100 IDs at identical timestamps, including simultaneous cleaners', async () => {

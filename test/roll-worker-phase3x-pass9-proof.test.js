@@ -146,7 +146,8 @@ describe('Phase 3x M1 WWW character-action fail-closed', () => {
 			expect(characterAction.mock.calls[1][0]).toBe(params);
 			if (safe) {
 				enqueue.mockReturnValue({ ok: false });
-				expect((await resolveCharacterAction(target)).rplyVal.text).toBe('common.errors.system_busy');
+				const busy = await resolveCharacterAction(target);
+				expect(busy.rplyVal.text).toBe('common.errors.system_busy');
 			}
 			expect(runCharacterAction).not.toHaveBeenCalled();
 		});

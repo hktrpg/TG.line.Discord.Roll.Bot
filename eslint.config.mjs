@@ -9,6 +9,8 @@ export default [
     ignores: [
       "coverage/**",
       "node_modules/**",
+      ".wwebjs_auth/**",
+      ".wwebjs_cache/**",
       "dist/**",
       "build/**",
       "temp/**",

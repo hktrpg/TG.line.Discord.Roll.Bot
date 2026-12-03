@@ -91,7 +91,8 @@ describe('roll-worker HTTP server', () => {
 			expect(original.status).toBe(200);
 			expect(await parse(second)).toMatchObject({ status: 503, body: { code: 'WORKER_RECEIPTS_FULL' } });
 			expect(await parse(first)).toEqual(original);
-			expect((await httpJson(app.port, 'GET', '/health')).body.receipts).toEqual({ capacity: 1, used: 1, rejected: 1 });
+			const health = await httpJson(app.port, 'GET', '/health');
+			expect(health.body.receipts).toEqual({ capacity: 1, used: 1, rejected: 1 });
 		} finally {
 			await new Promise(resolve => app.server.close(resolve));
 		}

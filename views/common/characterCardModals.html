@@ -84,12 +84,11 @@
                             </select>
                             <span class="ml-2 text-muted">{{ t('cards_total', { count: filteredCount }) }}</span>
                         </div>
-                        <div class="row">
-                            <div v-for="(item,index) in pagedList" :key="item._id || index" class="col-6 col-md-4 col-lg-3 mb-2">
-                                <button type="button" class="btn btn-warning w-100"
-                                    v-on:click="getTheSelectedOneByItem(item)">
-                                    {{item.name}}</button>
-                            </div>
+                        <div class="card-picker-grid" :class="{ 'is-paged': totalPages > 1 }" :key="[page, pageSize, searchQuery].join(':')">
+                            <button v-for="(item,index) in pagedList" :key="item._id || index" type="button"
+                                class="btn btn-warning" :title="item.name" @click="getTheSelectedOneByItem(item)">
+                                <span>{{ item.name }}</span>
+                            </button>
                         </div>
                         <div class="d-flex justify-content-between align-items-center mt-2" v-if="totalPages > 1">
                             <button type="button" class="btn btn-sm btn-secondary" :disabled="page<=1" @click="prevPage">{{ t('btn_prev_page') }}</button>

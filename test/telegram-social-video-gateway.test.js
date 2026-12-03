@@ -13,10 +13,11 @@ const botInfo = { id: 100, is_bot: true, first_name: 'Local Test', username: 'Lo
 const user = { id: 101, is_bot: false, first_name: 'Test Sender', username: 'TestSender' };
 const chat = { id: -100_123, type: 'supergroup', title: 'Local Fixture' };
 
-async function runTelegramCommand(deliver, failUpload = false, text = '.video ' + url, replyTo) {
+async function runTelegramCommand(deliver, failUpload = false, text = '.video ' + url, replyTo, deferredTest) {
     const calls = [];
     const delivery = [];
     let handleUpdate;
+    let deliverQueued;
     class LocalBot extends grammy.Bot {
         constructor() {
             super('100:synthetic-test-token', { botInfo });
@@ -24,6 +25,7 @@ async function runTelegramCommand(deliver, failUpload = false, text = '.video ' 
                 if (method === 'getMe') return { ok: true, result: botInfo };
                 if (method === 'getChatMemberCount') return { ok: true, result: 2 };
                 calls.push({ method, payload });
+                if (deferredTest && method === 'sendMessage') await deferredTest.onSend(payload.text);
                 if (failUpload && method === 'sendVideo') {
                     return { ok: false, error_code: 403, description: 'Forbidden' };
                 }
@@ -46,7 +48,7 @@ async function runTelegramCommand(deliver, failUpload = false, text = '.video ' 
         './chat/getRoll': {},
         './analytics': { findRollList: async () => false },
         './roll-worker/parse-router': { shouldSkipLocalFindRollList: () => false },
-        './roll-worker/defer-queue': { registerDeliverer: () => {} },
+        './roll-worker/defer-queue': { registerDeliverer: (_platform, fn) => { deliverQueued = fn; } },
         './roll-worker/dark-rolling': {},
         './chat/social-video': { handleSocialVideo(input) {
             const task = Promise.resolve().then(() => deliver(input));
@@ -65,6 +67,7 @@ async function runTelegramCommand(deliver, failUpload = false, text = '.video ' 
         if (!Object.hasOwn(dependencies, name)) throw new Error('Unexpected gateway dependency: ' + name);
         return dependencies[name];
     }, {}, { env: { TELEGRAM_CHANNEL_SECRET: '100:synthetic-test-token' } });
+    if (deferredTest) return deferredTest.run(deliverQueued, calls);
     await handleUpdate({
         update_id: 200,
         message: { message_id: 500, chat, from: user, text, is_topic_message: true, message_thread_id: 10, reply_to_message: replyTo },
@@ -73,6 +76,29 @@ async function runTelegramCommand(deliver, failUpload = false, text = '.video ' 
     const [result] = await Promise.allSettled(delivery);
     return { calls, result };
 }
+
+test.each([2, 5])('Telegram awaits all %i chunks and resumes after the last acknowledged chunk', async count => {
+    const chunks = Array.from({ length: count }, (_, i) => String.fromCodePoint(65 + i).repeat(2000));
+    const first = Promise.withResolvers();
+    let fail = true;
+    await runTelegramCommand(null, false, '', null, {
+        async onSend(text) {
+            if (text === chunks[0]) await first.promise;
+            if (text === chunks[1] && fail) { fail = false; throw new Error('send failed'); }
+        },
+        async run(deliver, calls) {
+            const job = { replyTarget: { chatId: chat.id } };
+            const result = { text: chunks.join('') };
+            const sending = deliver(job, result);
+            await new Promise(resolve => setImmediate(resolve));
+            expect(calls.map(c => c.payload.text)).toEqual(chunks.slice(0, 1));
+            first.resolve();
+            await expect(sending).rejects.toThrow('send failed');
+            await deliver(job, result);
+            expect(calls.map(c => c.payload.text)).toEqual([chunks[0], chunks[1], ...chunks.slice(1)]);
+        },
+    });
+});
 
 test('Telegram attaches a mention and original link to the video in the same topic', async () => {
     const { calls, result } = await runTelegramCommand(input => input.sendMedia({ attachments: video, url }));

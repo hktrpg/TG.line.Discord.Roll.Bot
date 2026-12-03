@@ -6,16 +6,11 @@ const { SlashCommandBuilder } = require('discord.js');
 const VIP = require('../modules/patreon/veryImportantPerson');
 const limitAtArr = [10, 20, 50, 200, 200, 200, 200, 200];
 const schema = require('../modules/db/schema.js');
-const { findNextSerial, ensureSerials, findBySerial } = require('../modules/db/serial.js');
+const { findBySerial } = require('../modules/db/serial.js');
+const { listNames, saveName } = require('../modules/db/myname-serials');
 const { getT, resolveHelp, resolveGameName, DEFAULT_LOCALE } = require('../modules/i18n/roll-i18n.js');
 const i18n = require('../modules/i18n/i18n.js');
 const MAX_HISTORY_RECORDS = 20;
-const MYNAME_SERIAL_START = 1;
-const opt = {
-    upsert: true,
-    runValidators: true,
-    returnDocument: 'after'
-}
 const gameName = function (params = {}) {
     return resolveGameName(params, 'myname.game_name', '【你的名字】.myname / .me .me1 .me泉心');
 }
@@ -200,27 +195,14 @@ const rollDiceCommand = async function ({
             }
             let myName = {};
             try {
-                const existingMyName = await schema.myName.findOne({ userID: userid, name: checkName.name }).lean();
-                if (!existingMyName) {
-                    const lv = await VIP.viplevelCheckUser(userid, botname);
-                    const limit = limitAtArr[lv];
-                    const myNamesLength = await schema.myName.countDocuments({ userID: userid });
-                    if (myNamesLength >= limit) {
-                        rply.text = translate('myname.limit_reached', { limit });
-                        rply.quotes = true;
-                        return rply;
-                    }
+                const level = await VIP.viplevelCheckUser(userid, botname);
+                const limit = limitAtArr[level] ?? limitAtArr[0];
+                myName = await saveName(schema.myName, userid, checkName, limit);
+                if (!myName) {
+                    rply.text = translate('myname.limit_reached', { limit });
+                    rply.quotes = true;
+                    return rply;
                 }
-                const myNames = await ensureMyNameSerials(userid);
-                const serial = findNextSerial(myNames.map(name => name.serial), MYNAME_SERIAL_START);
-                myName = await schema.myName.findOneAndUpdate(
-                    { userID: userid, name: checkName.name },
-                    {
-                        $set: { imageLink: checkName.imageLink, shortName: checkName.shortName },
-                        $setOnInsert: { serial }
-                    },
-                    opt
-                );
             } catch {
                 rply.text = translate('myname.add_error');
                 return rply;
@@ -524,18 +506,8 @@ function checkMeName(inputStr) {
     return name;
 }
 
-async function ensureMyNameSerials(userID) {
-    const myNames = await schema.myName.find({ userID }).lean();
-    const missingSerials = myNames.filter(name =>
-        typeof name.serial !== 'number' || !Number.isFinite(name.serial)
-    );
-    const { changed } = ensureSerials(myNames, MYNAME_SERIAL_START);
-    if (changed) {
-        await Promise.all(missingSerials.map(name =>
-            schema.myName.updateOne({ _id: name._id }, { $set: { serial: name.serial } })
-        ));
-    }
-    return myNames;
+function ensureMyNameSerials(userID) {
+    return listNames(schema.myName, userID);
 }
 
 function sortMyNamesBySerial(names) {

@@ -36,13 +36,13 @@ const {
     createRateLimitReject
 } = security;
 
-function tryDeferCharacterAction({ reason, doc, item, locale, botname, replyTarget }) {
+function tryDeferCharacterAction({ reason, doc, item, locale, botname, workerRequestId, replyTarget }) {
     if (!deferQueue.isDeferBusyActive() || !replyTarget) return null;
     deferQueue.startDrainMonitor();
     const enq = deferQueue.enqueue({
         reason,
         jobType: 'characterAction',
-        params: { doc, item, locale, botname },
+        params: { doc, item, locale, botname, workerRequestId },
         replyTarget,
     });
     if (!enq.ok) return null;
@@ -59,17 +59,15 @@ function tryDeferCharacterAction({ reason, doc, item, locale, botname, replyTarg
  */
 async function resolveCharacterAction({ doc, item, locale, botname = 'WWW', replyTarget = null } = {}) {
     const remoteOnly = process.env.ROLL_WORKER_REMOTE_ONLY === 'true';
+    const workerRequestId = crypto.randomUUID();
     if (rollWorkerClient.isEnabled()) {
         try {
-            return await rollWorkerClient.characterAction({ doc, item, locale, botname });
+            return await rollWorkerClient.characterAction({ doc, item, locale, botname, workerRequestId });
         } catch (error) {
             // Only defer clear pre-flight connect failures. Timeouts may have nested-parsed (M1).
-            const hay = String(error?.message || error || '').toLowerCase();
-            const connectDown = /econnrefused|enotfound|econnreset|eai_again|socket hang up|network error/
-                .test(hay);
-            if (connectDown) {
+            if (deferQueue.isPreFlightConnectError(error)) {
                 const deferred = tryDeferCharacterAction({
-                    reason: 'transport', doc, item, locale, botname, replyTarget,
+                    reason: 'transport', doc, item, locale, botname, workerRequestId, replyTarget,
                 });
                 if (deferred) return deferred;
             }
@@ -88,7 +86,7 @@ async function resolveCharacterAction({ doc, item, locale, botname = 'WWW', repl
     if (remoteOnly) {
         const deferred = tryDeferCharacterAction({
             reason: 'remoteOnlyMisconfig',
-            doc, item, locale, botname, replyTarget,
+            doc, item, locale, botname, workerRequestId, replyTarget,
         });
         if (deferred) return deferred;
         console.error('[Web Server] ROLL_WORKER_REMOTE_ONLY requires ROLL_WORKER_URL for character-action');
@@ -2805,15 +2803,11 @@ if (io) {
     deferQueue.setCharacterReplayFn(async (job) => {
         const p = job.params || {};
         try {
-            return await rollWorkerClient.characterAction({
-                doc: p.doc,
-                item: p.item,
-                locale: p.locale,
-                botname: p.botname || 'WWW',
-            });
+            return await rollWorkerClient.characterAction(p);
         } catch (error) {
-            if (deferQueue.isTransportSafeError(error)) return { deferred: true };
-            return { busy: true };
+            if (deferQueue.isPreFlightConnectError(error)) return { deferred: true };
+            console.warn('[Web Server] queued character-action outcome unknown; stopping replay:', error?.message || error);
+            return { characterResult: null, rplyVal: null };
         }
     });
 

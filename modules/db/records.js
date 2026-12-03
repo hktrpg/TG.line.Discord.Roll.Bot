@@ -576,12 +576,14 @@ class Records extends EventEmitter {
         const messageCount = await this.ChatRoomModel.countDocuments({ roomNumber });
         if (messageCount <= this.maxChatMessages) return;
 
-        const overflowCount = messageCount - this.maxChatMessages;
-        const oldestMessages = await this.ChatRoomModel.find({ roomNumber }).sort({ time: 1 });
-        const cutoff = oldestMessages[overflowCount - 1];
-        if (!cutoff) return;
-
-        await this.ChatRoomModel.deleteMany({ roomNumber, time: { $lt: cutoff.time } });
+        // Select overflow from the current newest-first order. Another cleaner
+        // may already have removed some of the rows counted above.
+        const overflow = await this.ChatRoomModel.find({ roomNumber }, { _id: 1 })
+            .sort({ time: -1, _id: -1 }).skip(this.maxChatMessages).lean();
+        if (overflow.length > 0) {
+            await this.ChatRoomModel.deleteMany({ roomNumber, _id: { $in: overflow.map(row => row._id) } });
+            cache.del(`chatRoom:${roomNumber}`);
+        }
     }
 
     async chatRoomGet(roomNumber) {

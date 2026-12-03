@@ -20,17 +20,16 @@ deferQueue.registerDeliverer('Telegram', async (job, result) => {
 	const levelUp = result?.LevelUp || '';
 	const chatId = job.replyTarget?.chatId || job.params?.groupid || job.userid;
 	if (!chatId) return;
+	const parts = [];
 	if (levelUp) {
 		const display = job.params?.displayname || '';
 		const statue = result?.statue ? ` ${result.statue}` : '';
-		await SendToId(chatId, `@${display}${statue}\n\t\t${levelUp}`);
+		parts.push(...telegramTextChunks(`@${display}${statue}\n\t\t${levelUp}`).map(chunk => ({ chunk })));
 	}
-	if (text) {
-		const opts = job.replyTarget?.messageId
-			? { reply_to_message_id: job.replyTarget.messageId }
-			: undefined;
-		await SendToId(chatId, text, opts);
-	}
+	const opts = job.replyTarget?.messageId ? { reply_to_message_id: job.replyTarget.messageId } : undefined;
+	if (text) parts.push(...telegramTextChunks(text).map(chunk => ({ chunk, opts })));
+	const progress = result._deferDropped ? {} : job;
+	await sendTelegramParts(chatId, parts, progress);
 });
 const SIX_MONTH = 30 * 24 * 60 * 60 * 1000 * 6;
 const TGclient = new Bot(process.env.TELEGRAM_CHANNEL_SECRET);
@@ -313,18 +312,21 @@ TGclient.on('message:text', (ctx) => {
     })().catch(error => console.error(`Error in message handler for ${ctx.update.update_id}:`, error));
 })
 
-function SendToId(targetid, text, options) {
-    try {
-        for (let i = 0; i < text.toString().match(/[\s\S]{1,2000}/g).length; i++) {
-            if (i == 0 || i == 1 || i == text.toString().match(/[\s\S]{1,2000}/g).length - 2 || i == text.toString().match(/[\s\S]{1,2000}/g).length - 1) {
-                TGclient.api.sendMessage(targetid, text.toString().match(/[\s\S]{1,2000}/g)[i], options).catch((error) => {
-                    console.error("Telegram SendToId error:", error.message);
-                });
-            }
-        }
-    } catch (error) {
-        console.error('tg 277 SendToId error:', (error && (error.message || error.name)));
+// Keep surrogate pairs together and send one Telegram request at a time.
+function telegramTextChunks(text) {
+    return String(text ?? '').match(/[\s\S]{1,2000}/gu) || [];
+}
+
+async function sendTelegramParts(chatId, parts, progress = {}) {
+    for (let i = progress.sentParts || 0; i < parts.length; i++) {
+        await TGclient.api.sendMessage(chatId, parts[i].chunk, parts[i].opts);
+        progress.sentParts = i + 1;
     }
+}
+
+function SendToId(chatId, text, opts) {
+    const parts = telegramTextChunks(text).map(chunk => ({ chunk, opts }));
+    return sendTelegramParts(chatId, parts).catch(error => console.error('Telegram SendToId error:', error.message));
 }
 
 const RECONNECT_INTERVAL = 1 * 1000 * 60;

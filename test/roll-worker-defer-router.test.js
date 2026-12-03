@@ -90,6 +90,56 @@ describe('parse-router defer under REMOTE_ONLY', () => {
 		expect(deferQueue.size()).toBe(1);
 	});
 
+	it('keeps one mutation ID across a known connection failure and a queue replay', async () => {
+		analytics.findRollModuleName.mockReturnValue('z_schedule');
+		client.parse.mockRejectedValueOnce(Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }))
+			.mockResolvedValueOnce({ text: 'scheduled' });
+		const target = { botname: 'Discord', userid: 'user', channelId: 'channel' };
+		const deliver = jest.fn();
+		deferQueue.registerDeliverer('Discord', deliver);
+		await parseRouter.parseInput({ inputStr: '.at', botname: 'Discord', userid: 'user' }, { replyTarget: target });
+		await deferQueue.tryDrain();
+		const ids = client.parse.mock.calls.map(([params]) => params.workerRequestId);
+		expect(ids).toHaveLength(2);
+		expect(ids[0]).toMatch(/^[\da-f-]{36}$/i);
+		expect(ids[1]).toBe(ids[0]);
+		expect(deliver).toHaveBeenCalledTimes(1);
+	});
+
+	it.each(['primary', 'standby'])('does not replay an ambiguous %s mutation', async worker => {
+		const stopped = jest.spyOn(require('../modules/roll-worker/local-worker'), 'isPrimaryStopped').mockReturnValue(worker === 'standby');
+		const standby = jest.spyOn(require('../modules/roll-worker/local-worker'), 'isStandbyStopped').mockReturnValue(false);
+		const reset = Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
+		client.isLocalEnabled.mockReturnValue(worker === 'standby');
+		client.parseLocal = jest.fn().mockRejectedValue(reset);
+		client.parse.mockRejectedValue(reset);
+		analytics.findRollModuleName.mockReturnValue('z_schedule');
+		try {
+			const replyTarget = { botname: 'Discord', userid: 'user', channelId: 'channel' };
+			await parseRouter.parseInput({ inputStr: '.at', botname: 'Discord' }, { replyTarget });
+			expect(worker === 'primary' ? client.parse : client.parseLocal).toHaveBeenCalledTimes(1);
+			expect(deferQueue.size()).toBe(0);
+			expect(analytics.parseInput).not.toHaveBeenCalled();
+		} finally {
+			stopped.mockRestore();
+			standby.mockRestore();
+			client.isLocalEnabled.mockReturnValue(false);
+			delete client.parseLocal;
+		}
+	});
+
+	it.each([
+		['init', '.init next'], ['z_role', '.role add'], ['2-coc', 'cc 50'], ['z_myname', '.me set'],
+	])('protects %s writes when a connection resets', async (moduleName, inputStr) => {
+		analytics.findRollModuleName.mockReturnValue(moduleName);
+		client.parse.mockRejectedValue(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }));
+		const replyTarget = { botname: 'Telegram', chatId: 'group', userid: 'user' };
+		await parseRouter.parseInput({ inputStr, botname: 'Telegram', groupid: 'group', userid: 'user' }, { replyTarget });
+		expect(client.parse.mock.calls[0][0].workerRequestId).toMatch(/^[\da-f-]{36}$/i);
+		expect(analytics.parseInput).not.toHaveBeenCalled();
+		expect(deferQueue.size()).toBe(0);
+	});
+
 	it('mutator timeout never enqueues and never shows system_busy', async () => {
 		analytics.findRollModuleName.mockReturnValue('export');
 		client.parse.mockRejectedValue(new Error('timeout of 120000ms exceeded'));

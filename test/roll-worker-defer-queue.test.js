@@ -109,6 +109,31 @@ describe('roll-worker defer-queue', () => {
 		expect(deferQueue.size()).toBe(0);
 	});
 
+	it('retries delivery with the original roll and counts busy attempts fairly', async () => {
+		const replay = jest.fn()
+			.mockResolvedValueOnce({ text: 'original' })
+			.mockResolvedValueOnce({ busy: true })
+			.mockResolvedValue({ text: 'next' });
+		const deliver = jest.fn().mockRejectedValueOnce(new Error('send failed')).mockResolvedValue();
+		deferQueue.setReplayFn(replay);
+		deferQueue.registerDeliverer('Test', deliver);
+		for (const userid of ['a', 'b', 'c', 'd']) {
+			deferQueue.enqueue({ reason: 'transport', params: { userid }, replyTarget: { botname: 'Test' } });
+		}
+		expect(await deferQueue.tryDrain({ batch: 2 })).toMatchObject({ drained: 0, size: 4 });
+		expect(replay).toHaveBeenCalledTimes(2);
+		await deferQueue.tryDrain({ batch: 2 });
+		expect(replay.mock.calls.map(([job]) => job.userid)).toEqual(['a', 'b', 'c', 'd']);
+		await deferQueue.tryDrain({ batch: 2 });
+		expect(replay.mock.calls.map(([job]) => job.userid)).toEqual(['a', 'b', 'c', 'd', 'b']);
+		expect(deliver.mock.calls.filter(([job]) => job.userid === 'a').map(([, r]) => r.text)).toEqual(['original', 'original']);
+		expect(deferQueue.size()).toBe(0);
+	});
+
+	it.each(['ECONNRESET', 'socket hang up', 'Network Error'])('does not treat %s as proof that a mutation never started', message => {
+		expect(deferQueue.isPreFlightConnectError(new Error(message))).toBe(false);
+	});
+
 	it('isTransportSafeError detects connection failures', () => {
 		expect(deferQueue.isTransportSafeError(new Error('connect ECONNREFUSED 127.0.0.1:20612'))).toBe(true);
 		expect(deferQueue.isTransportSafeError(new Error('timeout of 120000ms exceeded'))).toBe(true);
@@ -120,6 +145,7 @@ describe('roll-worker defer-queue', () => {
 		expect(deferQueue.isPreFlightConnectError(new Error('getaddrinfo ENOTFOUND host'))).toBe(true);
 		expect(deferQueue.isPreFlightConnectError(new Error('timeout of 120000ms exceeded'))).toBe(false);
 		expect(deferQueue.isPreFlightConnectError(new Error('ETIMEDOUT'))).toBe(false);
+		expect(deferQueue.isPreFlightConnectError(Object.assign(new Error('ECONNREFUSED'), { status: 500 }))).toBe(false);
 		expect(deferQueue.isPreFlightConnectError(new Error('Unauthorized'))).toBe(false);
 	});
 

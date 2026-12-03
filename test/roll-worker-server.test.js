@@ -143,6 +143,40 @@ describe('roll-worker HTTP server', () => {
 		else process.env.ROLL_WORKER_GATEWAY_CHILD = prev;
 	});
 
+	it('executes concurrent and repeated copies of a mutation once', async () => {
+		const analytics = require('../modules/analytics');
+		const body = { inputStr: 'test mutation', botname: 'Telegram', workerRequestId: require('node:crypto').randomUUID() };
+		const pending = Promise.withResolvers();
+		const entered = Promise.withResolvers();
+		analytics.parseInput.mockImplementationOnce(() => { entered.resolve(); return pending.promise; });
+		const before = analytics.parseInput.mock.calls.length;
+		const calls = [httpJson(port, 'POST', '/v1/parse', body), httpJson(port, 'POST', '/v1/parse', body)];
+		try {
+			await entered.promise;
+		} finally {
+			pending.resolve({ text: 'first result' });
+		}
+		const responses = await Promise.all(calls);
+		responses.push(await httpJson(port, 'POST', '/v1/parse', body));
+		expect(responses.map(r => r.body.text)).toEqual(Array(3).fill('first result'));
+		expect(analytics.parseInput.mock.calls.length - before).toBe(1);
+	});
+
+	it('executes a retried character action once and rejects an invalid ID before execution', async () => {
+		const { runCharacterAction } = require('../modules/roll-worker/character-action');
+		const body = { doc: {}, item: 'attack', botname: 'WWW', workerRequestId: require('node:crypto').randomUUID() };
+		runCharacterAction.mockResolvedValueOnce({ rplyVal: { text: 'first roll' } });
+		const send = payload => httpJson(port, 'POST', '/v1/character-action', payload);
+		const before = runCharacterAction.mock.calls.length;
+		const first = await send(body);
+		const again = await send(body);
+		const invalid = await send({ ...body, workerRequestId: 'invalid' });
+		expect(first.body.rplyVal.text).toBe('first roll');
+		expect(again.body.rplyVal.text).toBe('first roll');
+		expect(invalid.status).toBe(400);
+		expect(runCharacterAction.mock.calls.length - before).toBe(1);
+	});
+
 	it('POST /v1/parse returns analytics result with proof marker', async () => {
 		const res = await httpJson(port, 'POST', '/v1/parse', {
 			inputStr: '1d3',

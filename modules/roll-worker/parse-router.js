@@ -1,5 +1,6 @@
 "use strict";
 
+const { randomUUID } = require('node:crypto');
 const analytics = require('../analytics');
 const i18n = require('../i18n/i18n.js');
 const client = require('./client');
@@ -321,6 +322,11 @@ async function parseInput(params = {}, options = {}) {
 		? analytics.findRollModuleName(mainMsg)
 		: null;
 
+	const mutates = shouldSkipLocalFallbackOnWorkerError(moduleName, mainMsg, params);
+	if (mutates) {
+		params = { ...params, workerRequestId: (deferredReplay && params.workerRequestId) || randomUUID() };
+	}
+
 	if (!client.isEnabled()) {
 		if (remoteOnly) {
 			console.error('[Gateway] ROLL_WORKER_REMOTE_ONLY requires ROLL_WORKER_URL');
@@ -415,11 +421,8 @@ async function parseInput(params = {}, options = {}) {
 				});
 				return { ...httpLocal, _rollLocalWorker: true };
 			} catch (error) {
-				logLocalFallback('localHttpError', {
-					botname: params.botname,
-					moduleName,
-					error: error?.message || String(error),
-				});
+				if (mutates && !deferQueue.isPreFlightConnectError(error)) return remoteOnlySilentFailResult();
+				logLocalFallback('localHttpError', { botname: params.botname, moduleName, error: error?.message || String(error) });
 			}
 		}
 		return runMainThreadLocal({ skipExp: skip });
@@ -463,6 +466,7 @@ async function parseInput(params = {}, options = {}) {
 					? { ...httpLocal, _rollWorker: false, _rollLocalWorker: true }
 					: stripWorkerProof({ ...httpLocal, _rollLocalWorker: true });
 			} catch (error) {
+				if (mutates && !deferQueue.isPreFlightConnectError(error)) return remoteOnlySilentFailResult();
 				logLocalFallback('localHttpError', {
 					botname: params.botname,
 					moduleName,
@@ -523,7 +527,7 @@ async function parseInput(params = {}, options = {}) {
 		// Mutators (export / schedule / DB…): never local-fallback after Worker error.
 		// Pre-flight connect → defer (or system_busy if enqueue fails).
 		// Timeout / mid-flight → no replay (double-write risk); silent empty (not busy spam).
-		if (shouldSkipLocalFallbackOnWorkerError(moduleName)) {
+		if (mutates) {
 			if (deferQueue.isPreFlightConnectError(error)) {
 				const deferred = await tryDeferBusy({
 					reason: 'transport',
@@ -617,9 +621,19 @@ const FAIL_CLOSED_ON_WORKER_ERROR = new Set([
 	'z_Level_system',
 	'z_stop',
 	'z_DDR_darkRollingToGM',
+	'z_myname',
+	'init',
+	'z_role',
+	'z_async_test',
+	'z_bcdice',
 ]);
 
-function shouldSkipLocalFallbackOnWorkerError(moduleName) {
+function shouldSkipLocalFallbackOnWorkerError(moduleName, mainMsg, params = {}) {
+	if (moduleName === '2-coc') {
+		// Group skill checks may save development rolls, even for plain cc commands.
+		return Boolean(params.groupid && /^(?:\.dp|cc(?:n?[12])?)$/i.test(mainMsg?.[0]));
+	}
+	if (moduleName === 'lang') return Boolean(mainMsg?.[1] && !/^(?:help|list|show)$/i.test(mainMsg[1]));
 	return FAIL_CLOSED_ON_WORKER_ERROR.has(moduleName);
 }
 

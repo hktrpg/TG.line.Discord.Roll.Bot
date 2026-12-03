@@ -7,6 +7,7 @@ const express = require('express');
 const { RateLimiterMemory } = require('rate-limiter-flexible');
 const analytics = require('../analytics');
 const buildInfo = require('../runtime/build-info');
+const { createParseReceipts, receiptKey } = require('./parse-receipts');
 const { isRemoteAllowed } = require('./route-table');
 const { runCharacterAction } = require('./character-action');
 const {
@@ -107,6 +108,7 @@ function getRateLimitConfig() {
 
 function createRollWorkerApp(options = {}) {
 	const app = express();
+	const executeParse = createParseReceipts();
 	const jsonLimit = options.jsonLimit || getJsonBodyLimit();
 
 	const expectedToken = (process.env.ROLL_WORKER_TOKEN || '').trim();
@@ -270,12 +272,13 @@ function createRollWorkerApp(options = {}) {
 				return res.status(503).json({ needsLocal: true, moduleName });
 			}
 
-			const result = await analytics.parseInput({
+			const key = receiptKey('parse', params);
+			const result = await executeParse(key, () => analytics.parseInput({
 				...params,
 				discordClient: null,
 				discordMessage: null,
 				t: undefined,
-			});
+			}));
 
 			if (result?.needsLocal) {
 				stats.needsLocalCount += 1;
@@ -299,7 +302,7 @@ function createRollWorkerApp(options = {}) {
 			});
 		} catch (error) {
 			console.error('[RollWorker] /v1/parse error:', error?.message || error);
-			return res.status(500).json({
+			return res.status([400, 409, 503].includes(error.status) ? error.status : 500).json({
 				error: error?.message || 'parse failed',
 			});
 		}
@@ -319,12 +322,12 @@ function createRollWorkerApp(options = {}) {
 			noteGatewayPeer(req, 'POST /v1/character-action', {
 				botname: body.botname || 'WWW',
 			});
-			const payload = await runCharacterAction({
+			const payload = await executeParse(receiptKey('character-action', body), () => runCharacterAction({
 				doc: body.doc,
 				item: body.item,
 				locale: body.locale,
 				botname: body.botname || 'WWW',
-			});
+			}));
 			if (payload.error) {
 				return res.status(400).json(payload);
 			}
@@ -335,7 +338,7 @@ function createRollWorkerApp(options = {}) {
 			});
 		} catch (error) {
 			console.error('[RollWorker] /v1/character-action error:', error?.message || error);
-			return res.status(500).json({
+			return res.status([400, 409, 503].includes(error.status) ? error.status : 500).json({
 				error: error?.message || 'character-action failed',
 			});
 		}

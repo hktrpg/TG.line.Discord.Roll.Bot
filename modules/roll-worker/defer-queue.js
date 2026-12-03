@@ -18,6 +18,7 @@ let jobSeq = 0;
 /** @type {ReturnType<typeof setInterval> | null} */
 let drainTimer = null;
 let drainInFlight = false;
+let activeJob = null;
 /** @type {Map<string, (job: object, result: object) => Promise<void>>} */
 const deliverers = new Map();
 /** @type {((job: object, options?: object) => Promise<object>) | null} */
@@ -77,6 +78,7 @@ function setCharacterReplayFn(fn) {
 
 function leanCharacterParams(params = {}) {
 	return {
+		...(params.workerRequestId && { workerRequestId: params.workerRequestId }),
 		doc: params.doc || null,
 		item: params.item || null,
 		locale: params.locale || null,
@@ -134,17 +136,11 @@ function isTransportSafeError(error) {
  * Timeouts are NOT included — Worker may already have mutated.
  */
 function isPreFlightConnectError(error) {
-	const msg = String(error?.message || error || '');
-	const code = error?.code || error?.errno || '';
-	const hay = `${code} ${msg}`.toLowerCase();
-	return (
-		hay.includes('econnrefused')
-		|| hay.includes('enotfound')
-		|| hay.includes('econnreset')
-		|| hay.includes('eai_again')
-		|| hay.includes('socket hang up')
-		|| hay.includes('network error')
-	);
+	// A reset, hang-up, or timeout can happen after the Worker committed.
+	const codes = ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'];
+	if (error?.status || error?.response) return false;
+	if (error?.code) return codes.includes(error.code);
+	return /^(?:(?:connect|getaddrinfo) )?(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN)\b/.test(error?.message || '');
 }
 
 /**
@@ -164,6 +160,7 @@ function isDeferrableReason(reason) {
 
 function leanParseParams(params = {}) {
 	return {
+		...(params.workerRequestId && { workerRequestId: params.workerRequestId }),
 		inputStr: params.inputStr || '',
 		groupid: params.groupid || null,
 		userid: params.userid || null,
@@ -227,7 +224,9 @@ function enqueue(jobInput = {}) {
 	};
 
 	while (queue.length >= getMax()) {
-		const dropped = queue.shift();
+		const index = queue.findIndex(candidate => candidate !== activeJob);
+		if (index === -1) return { ok: false, dropped: 'full' };
+		const [dropped] = queue.splice(index, 1);
 		console.warn(`[DeferQueue] drop oldest (full) | id=${dropped?.id} | reason=${dropped?.reason}`);
 		void notifyDroppedJob(dropped, 'full');
 	}
@@ -309,59 +308,35 @@ async function tryDrain(options = {}) {
 	let drained = 0;
 	const batch = options.batch || getDrainBatch();
 	try {
-		purgeExpired();
-		const remaining = [];
-		for (const job of queue) {
-			if (drained >= batch) {
-				remaining.push(job);
-				continue;
-			}
-			const isCharacter = job.jobType === 'characterAction';
-			if (isCharacter && !hasCharacterReplay) {
-				remaining.push(job);
-				continue;
-			}
-			if (!isCharacter && !hasParseReplay) {
-				remaining.push(job);
-				continue;
-			}
-			// Interactions first already ordered; process in current order.
-			let result;
+		await purgeExpired();
+		const candidates = queue.filter(job => job.result || (job.jobType === 'characterAction' ? hasCharacterReplay : hasParseReplay));
+		for (const job of candidates.slice(0, batch)) {
+			if (!queue.includes(job)) continue; // May have expired or been evicted while sending another reply.
+			activeJob = job;
+			let delivered = false;
 			try {
-				result = isCharacter
-					? await characterReplayFn(job, { deferredReplay: true })
-					: await replayFn(job, { deferredReplay: true });
+				if (!job.result) {
+					const replay = job.jobType === 'characterAction' ? characterReplayFn : replayFn;
+					const result = await replay(job, { deferredReplay: true });
+					if (result?.busy || result?.deferred) continue;
+					job.result = result || { text: '', type: 'text' };
+				}
+				const deliver = deliverers.get(job.replyTarget.botname);
+				if (!deliver) continue;
+				await deliver(job, job.result);
+				delivered = true;
+				drained++;
 			} catch (error) {
-				console.warn(`[DeferQueue] replay error | id=${job.id} | ${error?.message || error}`);
-				remaining.push(job);
-				continue;
-			}
-
-			if (result?.deferred) {
-				remaining.push(job);
-				continue;
-			}
-			if (result?.busy) {
-				remaining.push(job);
-				continue;
-			}
-
-			const deliver = deliverers.get(job.replyTarget.botname);
-			if (!deliver) {
-				console.warn(`[DeferQueue] no deliverer | botname=${job.replyTarget.botname} | id=${job.id}`);
-				remaining.push(job);
-				continue;
-			}
-
-			try {
-				await deliver(job, result || { text: '', type: 'text' });
-				drained += 1;
-			} catch (error) {
-				console.warn(`[DeferQueue] deliver error | id=${job.id} | ${error?.message || error}`);
-				remaining.push(job);
+				console.warn(`[DeferQueue] retry | id=${job.id} | ${error?.message || error}`);
+			} finally {
+				activeJob = null;
+				const index = queue.indexOf(job);
+				if (index !== -1) {
+					queue.splice(index, 1);
+					if (!delivered) queue.push(job);
+				}
 			}
 		}
-		queue = remaining;
 	} finally {
 		drainInFlight = false;
 	}

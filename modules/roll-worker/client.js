@@ -131,6 +131,7 @@ function isLocalEnabled() {
 
 function toSerializableContext(params = {}) {
 	return {
+		...(params.workerRequestId && { workerRequestId: params.workerRequestId }),
 		inputStr: params.inputStr || '',
 		groupid: params.groupid || null,
 		userid: params.userid || null,
@@ -353,7 +354,7 @@ async function healthAt(baseUrl, options = {}) {
 	return body;
 }
 
-async function characterAction({ doc, item, locale, botname = 'WWW' } = {}) {
+async function characterAction({ doc, item, locale, botname = 'WWW', workerRequestId } = {}) {
 	const { url, token, timeoutMs } = getConfig();
 	const headers = {
 		'Content-Type': 'application/json',
@@ -363,7 +364,7 @@ async function characterAction({ doc, item, locale, botname = 'WWW' } = {}) {
 		headers.Authorization = `Bearer ${token}`;
 	}
 
-	const body = attachGatewayAuth({ doc, item, locale, botname }, token);
+	const body = attachGatewayAuth({ doc, item, locale, botname, ...(workerRequestId && { workerRequestId }) }, token);
 	let response;
 	try {
 		response = await axios.post(

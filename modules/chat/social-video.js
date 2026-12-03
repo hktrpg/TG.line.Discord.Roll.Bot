@@ -552,22 +552,39 @@ const failureMessages = {
     capacity: '伺服器目前資源不足，請稍後再試或貼較小的影片。',
     empty: '主貼文沒有可取得的影片或圖片。',
     scratch: '媒體暫存位置不可用。伺服器需要可寫入的暫存目錄及足夠空間（Linux 至少 62 MiB，Windows 至少 64 MiB）。',
-    download: `來源未提供可用的媒體，或伺服器未能處理來源檔案。請試原始公開連結，影片須在 ${MAX_DURATION / 60} 分鐘及 ${MAX_SOURCE_BYTES / MIB} MiB 以內。`,
+    page: 'Bot 未能讀取貼文頁面，來源未提供可辨識的錯誤原因。',
+    download: 'Bot 在下載或處理媒體時失敗，未能確認具體原因。',
     attachment: '伺服器未能讀取已處理的媒體檔案，請稍後再試。',
     upload: '媒體上傳失敗或逾時。請確認 bot 可以傳送附件，再稍後重試。',
     service: '影片功能暫時無法使用，請稍後再試。',
 };
 
+const instagramFailureMessages = [
+    [/age[- ]restricted/i, 'Instagram 對這段影片設有年齡限制，Bot 無法匿名下載。'],
+    [/restricted video|isn't available to everyone|can't be seen by certain audiences/i, 'Instagram 限制觀看對象，Bot 無法匿名下載這段影片。'],
+    [/exceeded the rate.limit for accessing posts anonymously|HTTP Error 429/i, 'Instagram 暫時限制匿名請求，請稍後再試。'],
+    [/only available for registered users|redirected to the login page/i, 'Instagram 要求登入。這段影片需要以具備觀看資格的帳戶登入才能開啟。'],
+    [/resolving timed out/i, '連線到 Instagram 時 DNS 查詢逾時，請稍後再試。'],
+    [/Instagram sent an empty media response/i, 'Instagram 沒有提供可供匿名下載的影片。請確認貼文能在未登入時播放。'],
+];
+
 function videoErrorMessage(error, stage, fallback) {
     if (error instanceof VideoRequestError) return error.message;
-    if (stage !== 'download' && stage !== 'upload') return failureMessages[fallback];
+    if (!['page', 'download', 'upload'].includes(stage)) return failureMessages[fallback];
 
     if (error.code === 'ENOENT' && error.syscall?.startsWith('spawn ')) {
         return '本機或伺服器無法啟動所需的媒體工具。請管理員檢查 yt-dlp、FFmpeg 和 FFprobe 的安裝。';
     }
     if (error.code === 'SOCIAL_VIDEO_FETCH_LIMIT') {
-        return `來源資料超過本次 ${Number((error.limit / MIB).toFixed(2))} MiB 讀取上限。請試較小的媒體。`;
+        const subject = stage === 'page' ? '貼文頁面' : '媒體檔案';
+        const size = Number.isFinite(error.size) ? `約 ${(error.size / MIB).toFixed(1)} MiB，` : '';
+        return `${subject}${size}超過本次 ${Number((error.limit / MIB).toFixed(2))} MiB 讀取上限。`;
     }
+    if (error.code === 'SOCIAL_VIDEO_PHOTO_FORMAT') return '來源回傳的檔案不是可辨識的 JPEG 或 PNG 圖片，Bot 無法傳送。';
+    if (error.code === 'SOCIAL_VIDEO_EMPTY_RESPONSE') {
+        return stage === 'page' ? '來源平台回傳空白頁面，Bot 未取得貼文內容。' : '媒體下載連結回傳空白內容。';
+    }
+    if (['ENOTFOUND', 'EAI_AGAIN'].includes(error.cause?.code)) return 'Bot 無法解析伺服器的網域名稱（DNS），請稍後再試。';
     const status = Number(error.error_code || error.status);
     const service = stage === 'upload' ? '聊天平台' : '來源平台';
     if (Number.isInteger(status) && status >= 400 && status < 600) {
@@ -576,14 +593,22 @@ function videoErrorMessage(error, stage, fallback) {
                 ? `聊天平台拒絕上傳（HTTP ${status}）。請檢查 Bot 有冇傳送附件嘅權限。`
                 : `來源平台拒絕存取（HTTP ${status}）。請確認貼文可以在未登入時公開開啟。`;
         }
+        if (stage === 'page' && [404, 410].includes(status)) return `來源平台找不到這個貼文頁面（HTTP ${status}）。請確認原始貼文連結。`;
         if (status === 429) return `${service}暫時限制請求（HTTP 429）。請稍後再試。`;
+        if (stage === 'page') return `來源平台回傳 HTTP ${status}，Bot 未能讀取貼文頁面。`;
         return `${service}回傳 HTTP ${status}，未能${stage === 'upload' ? '上傳附件' : '取得媒體'}。請稍後再試或使用另一個公開連結。`;
     }
     if (error.name === 'AbortError' || error.name === 'TimeoutError' || error.cause?.code === 'ETIMEDOUT') {
-        return stage === 'upload' ? '上傳附件逾時，請稍後再試。' : '讀取或下載來源媒體逾時，請稍後再試或使用較短較小的影片。';
+        if (stage === 'page') return '讀取貼文頁面逾時，請稍後再試。';
+        return stage === 'upload' ? '上傳附件逾時，請稍後再試。' : '下載來源媒體逾時，請稍後再試。';
     }
     if (stage === 'download' && error.killed) {
         return '下載或轉檔程序超過處理時間或暫存限制而停止。請試較短、較小的影片。';
+    }
+    if (stage === 'download') {
+        const instagramError = /^ERROR:\s+\[Instagram\] ([^\r\n]+)/im.exec(error.stderr ?? '')?.[1];
+        const message = instagramError && instagramFailureMessages.find(([pattern]) => pattern.test(instagramError))?.[1];
+        if (message) return message;
     }
     return failureMessages[fallback];
 }
@@ -721,7 +746,7 @@ async function handleSocialVideo({
             await reply(failureMessages[reservation.reason]);
             return;
         }
-        stage = 'download';
+        stage = 'page';
         post = await resolveShareLink(link);
         const primary = await readPrimaryMedia(post, config.maxBytes).catch(error => {
             // Video routes on Instagram retain the existing downloader for provider layout changes.
@@ -732,12 +757,17 @@ async function handleSocialVideo({
             && facebookGroupPostRoute.test(new URL(post.url).pathname)) {
             throw new VideoRequestError('已找到 Facebook 群組貼文，但 Facebook 未向未登入的訪客提供影片或圖片。請貼可公開播放的原始影片或貼文連結。');
         }
-        if (primary?.kind === 'empty' || primary?.kind === 'unavailable'
-            || (post.extractor === 'threads' && (!primary || (primary.kind === 'video' && !primary.url && !primary.tracks)))) {
-            if (reservation?.refund) await reservation.refund().catch(() => console.warn('[Social video] Could not refund video quota'));
-            await reply(primary?.kind === 'empty' ? failureMessages.empty : failureMessages.download);
-            return;
+        if (primary?.kind === 'audienceRestricted') {
+            throw new VideoRequestError('Threads 限制了這則貼文的觀看對象，Bot 無法取得影片或圖片。Threads 沒有說明具體的限制條件。');
         }
+        if (primary?.kind === 'empty') throw new VideoRequestError(failureMessages.empty);
+        if (primary?.kind === 'unavailable' || (!primary && post.extractor === 'threads')) {
+            throw new VideoRequestError('Bot 已讀取貼文頁面，但無法從頁面辨識原帖的影片或圖片。來源未說明原因。');
+        }
+        if (post.extractor === 'threads' && primary?.kind === 'video' && !primary.url && !primary.tracks) {
+            throw new VideoRequestError('Threads 顯示原帖包含影片，但頁面沒有提供 Bot 可用的影片下載連結。');
+        }
+        stage = 'download';
         if (primary?.kind === 'album') {
             attachments = await downloadSocialAlbum(post, primary.items, directory, config.maxBytes);
         } else if (primary?.kind === 'images') {

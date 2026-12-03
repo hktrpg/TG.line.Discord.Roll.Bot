@@ -211,9 +211,23 @@ test.each([['Telegram', -100_123], ['Discord', '456']])('%s explains an unavaila
     expect(readPrimaryMedia).toHaveBeenCalledTimes(1);
     expect(request.sendMedia).not.toHaveBeenCalled();
     expect(request.sendText).toHaveBeenCalledTimes(1);
-    expect(request.sendText).toHaveBeenCalledWith(expect.stringContaining('來源未提供可用的媒體'));
+    expect(request.sendText).toHaveBeenCalledWith(expect.stringContaining('已讀取貼文頁面'));
     expect(refund).toHaveBeenCalledTimes(1);
     expect(release).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+    [{ kind: 'audienceRestricted' }, /Threads 限制了這則貼文的觀看對象/],
+    [{ kind: 'video' }, /包含影片.*沒有提供.*下載連結/],
+])('reports the Threads page diagnosis and refunds the request', async (primary, expected) => {
+    process.env.SOCIAL_VIDEO_ENABLED = 'true';
+    readPrimaryMedia.mockResolvedValue(primary);
+    const request = telegram({ text: '.video https://www.threads.com/share/_nagVul9S' });
+    await handleSocialVideo(request);
+    expect(request.sendText).toHaveBeenCalledWith(expect.stringMatching(expected));
+    expect(request.sendMedia).not.toHaveBeenCalled();
+    expect(execFile).not.toHaveBeenCalled();
+    expect(refund).toHaveBeenCalledTimes(1);
 });
 
 test.each([['Telegram', -100_123], ['Telegram', null], ['Discord', '456'], ['Discord', null]])(
@@ -941,9 +955,13 @@ test('explains the clip-length limit when FFprobe discovers it after download', 
 });
 
 test.each([
+    [Object.assign(new Error('private'), {code: 'SOCIAL_VIDEO_FETCH_LIMIT', size: 4_194_304, limit: 3_145_728}), /貼文頁面約 4\.0 MiB.*3 MiB/],
+    [Object.assign(new Error('private'), {cause: {code: 'ENOTFOUND'}}), /網域名稱.*DNS/],
+    [Object.assign(new Error('private'), {status: 404}), /找不到這個貼文頁面.*404/],
+    [Object.assign(new Error('private'), {status: 503}), /HTTP 503.*未能讀取貼文頁面/],
     [Object.assign(new Error('Private URL - do not expose'), {status: 403}), /來源平台拒絕存取（HTTP 403）/],
     [Object.assign(new Error('Private URL - do not expose'), {code: 'SOCIAL_VIDEO_FETCH_LIMIT', limit: 3 * 1024 * 1024}), /3 MiB.*上限/],
-    [Object.assign(new Error('Private URL - do not expose'), {name: 'TimeoutError'}), /來源媒體逾時/],
+    [Object.assign(new Error('Private URL - do not expose'), {name: 'TimeoutError'}), /讀取貼文頁面逾時/],
 ])('explains known source limits without echoing the raw error', async (error, expected) => {
     readPrimaryMedia.mockRejectedValueOnce(error);
     jest.spyOn(console, 'warn').mockImplementation(() => {});
@@ -954,6 +972,33 @@ test.each([
     expect(request.sendText).toHaveBeenCalledWith(expect.stringMatching(expected));
     expect(request.sendText.mock.calls[0][0]).not.toContain(error.message);
     expect(refund).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+    ['Age-restricted content: This content is age-restricted', /年齡限制/],
+    ["This content isn't available to everyone: It can't be seen by certain audiences.", /限制觀看對象/],
+    ['This content is only available for registered users who follow this account', /需要以具備觀看資格的帳戶登入/],
+    ['The webpage request was redirected to the login page. You have exceeded the rate-limit for accessing posts anonymously', /暫時限制匿名請求/],
+    ['Instagram sent an empty media response. Check if this post is accessible in your browser without being logged-in.', /沒有提供可供匿名下載的影片/],
+    ['Unable to download webpage: Failed to perform, curl: (28) Resolving timed out after 10010 milliseconds.', /DNS 查詢逾時/],
+])('explains an Instagram downloader failure (%s)', async (detail, expected) => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    execFile.mockImplementationOnce((_tool, _args, _options, callback) => {
+        callback(Object.assign(new Error('Download failed'), { code: 1, stderr: 'ERROR: [Instagram] DemoReel_: ' + detail }));
+    });
+    const reel = 'https://www.instagram.com/reel/DemoReel_/';
+    const request = telegram({ text: '.video ' + reel + '?dmpr=test-tracking', deleteCommand: jest.fn() });
+
+    await handleSocialVideo(request);
+
+    expect(execFile.mock.calls[0][1].at(-1)).toBe(reel);
+    expect(request.sendText).toHaveBeenCalledTimes(1);
+    expect(request.sendText).toHaveBeenCalledWith(expect.stringMatching(expected));
+    expect(request.sendText.mock.calls[0][0]).not.toContain(detail);
+    expect(request.sendMedia).not.toHaveBeenCalled();
+    expect(request.deleteCommand).not.toHaveBeenCalled();
+    expect(refund).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledTimes(1);
 });
 
 test('rejects an oversized long clip before encoding and refunds the upload quota', async () => {

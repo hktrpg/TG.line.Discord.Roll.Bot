@@ -9,6 +9,12 @@ const photo = 'https://scontent.cdninstagram.com/target.jpg';
 const other = 'https://scontent.cdninstagram.com/reply.mp4';
 const video = 'https://scontent.cdninstagram.com/target.mp4';
 
+const targetCode = 'DgaN9LJkfgo';
+const targetPk = '4042604993982887976';
+function restrictedPost(mediaPk) {
+    return { entryPoint: { __dr: 'BarcelonaGeoBlockedErrorRoot.entrypoint' }, props: { mediaPk } };
+}
+
 function page(data) {
     return new Response(`<script type="application/json">${JSON.stringify(data)}</script>`);
 }
@@ -22,6 +28,40 @@ function clip(url) {
 }
 
 afterEach(() => jest.restoreAllMocks());
+
+test('recognizes the audience restriction screen after a successful share redirect', async () => {
+    jest.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: '/@author/post/DgaN9LJkfgo' } }))
+        .mockResolvedValueOnce(page(restrictedPost(targetPk)));
+    await expect(readPrimaryMedia({ url: 'https://www.threads.com/share/_nagVul9S', extractor: 'threads' }))
+        .resolves.toEqual({ kind: 'audienceRestricted' });
+});
+
+test.each(['first', 'last'])('ignores another post’s restriction when the requested media is %s', async position => {
+    const target = { code: targetCode, ...image(photo) };
+    const otherRestriction = restrictedPost('4042604993982887977');
+    const posts = position === 'first' ? [target, otherRestriction] : [otherRestriction, target];
+    jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(page(posts));
+    await expect(readPrimaryMedia({ url: 'https://www.threads.com/@author/post/' + targetCode, extractor: 'threads' }))
+        .resolves.toEqual({ kind: 'images', urls: [photo] });
+});
+
+test.each([
+    ['/@author/post/DgaN9LJkfgo', '4042604993982887977'],
+    ['/share/_nagVul9S', targetPk],
+])('keeps the cause unknown when the restriction cannot be tied to %s', async (path, mediaPk) => {
+    jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(page(restrictedPost(mediaPk)));
+    await expect(readPrimaryMedia({ url: 'https://www.threads.com' + path, extractor: 'threads' }))
+        .resolves.toEqual({ kind: 'unavailable' });
+});
+
+test('does not treat a quoted restriction message or a loaded module name as a restriction screen', async () => {
+    jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(page({
+        caption: { text: "This content isn't available to everyone" }, module: 'BarcelonaGeoBlockedErrorRoot.entrypoint',
+    }));
+    await expect(readPrimaryMedia({ url: 'https://www.threads.com/@author/post/target', extractor: 'threads' }))
+        .resolves.toEqual({ kind: 'unavailable' });
+});
 
 test('resolves a Threads share and keeps the original album in order', async () => {
     const fetcher = jest.spyOn(globalThis, 'fetch')

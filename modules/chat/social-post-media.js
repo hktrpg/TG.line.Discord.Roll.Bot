@@ -60,9 +60,10 @@ async function fetchBounded(url, allowed, { headers, signal, bytes, method = 'GE
             await response.body?.cancel();
             throw Object.assign(new Error('Media is inaccessible'), { status: response.status });
         }
-        if (Number(response.headers.get('content-length')) > bytes) {
+        const size = Number(response.headers.get('content-length'));
+        if (size > bytes) {
             await response.body?.cancel();
-            throw Object.assign(new Error('Media is too large'), { code: 'SOCIAL_VIDEO_FETCH_LIMIT', limit: bytes });
+            throw Object.assign(new Error('Media is too large'), { code: 'SOCIAL_VIDEO_FETCH_LIMIT', limit: bytes, size });
         }
         if (method !== 'HEAD' && !response.body) {
             throw Object.assign(new Error('Media response has no body'), { code: 'SOCIAL_VIDEO_EMPTY_RESPONSE' });
@@ -203,11 +204,24 @@ const threadRoute = /^\/(?:@[^/]+\/post|t)\/([\w-]+)\/?$/;
 const instagramRoute = /^\/(?:[\w.-]+\/)?(?:p|reel|tv)\/([\w-]+)\/?$/;
 const facebookPostCode = url => metaCode(url, facebookGroupPostRoute) || metaCode(url, facebookPostRoute);
 
+// Threads shortcodes encode a numeric media ID using the URL-safe base64 alphabet.
+function threadsMediaId(code) {
+    if (!code || code.length > 11) return null;
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    let id = 0n;
+    for (const character of code) id = id * 64n + BigInt(alphabet.indexOf(character));
+    return id.toString();
+}
+
 function matchMetaPost($, code, maxBytes, threads) {
+    const targetId = threads && threadsMediaId(code);
     const parts = [];
     let found = false;
     for (const item of postObjects($)) {
-        if ((item.code === code || item.shortcode === code)
+        if (targetId && item.props?.mediaPk === targetId && item.entryPoint?.__dr === 'BarcelonaGeoBlockedErrorRoot.entrypoint') {
+            return { kind: 'audienceRestricted' };
+        }
+        if (code && (item.code === code || item.shortcode === code)
             && [1, 2, 8].includes(item.media_type)
             && (item.image_versions2 || item.video_versions || item.video_dash_manifest || item.carousel_media)) {
             found = true;
@@ -347,7 +361,7 @@ async function readPrimaryMedia(link, maxBytes = 20 * MIB) {
         const canonical = $('meta[property="og:url"]').first().attr('content');
         const canonicalURL = safeURL(canonical, allowed);
         const postCode = code || metaCode(new URL(url), route) || (canonicalURL && metaCode(canonicalURL, route));
-        const media = postCode && matchMetaPost($, postCode, maxBytes, threads);
+        const media = matchMetaPost($, postCode, maxBytes, threads);
         return media || (instagram && /\/reel\//.test(original.pathname) ? null : { kind: 'unavailable' });
     }
     const parts = [];
@@ -390,7 +404,7 @@ async function downloadPostImages(urls, directory, signal = AbortSignal.timeout(
         const data = await readBody(response, bytes);
         const isJpeg = data.subarray(0, 3).equals(Buffer.from([0xFF, 0xD8, 0xFF]));
         const isPng = data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
-        if (!isJpeg && !isPng) throw new Error('Unsupported photo encoding');
+        if (!isJpeg && !isPng) throw Object.assign(new Error('Unsupported photo encoding'), { code: 'SOCIAL_VIDEO_PHOTO_FORMAT' });
         const name = `social-photo-${images.length + 1}.${isJpeg ? 'jpg' : 'png'}`;
         const file = join(directory, name);
         await writeFile(file, data);

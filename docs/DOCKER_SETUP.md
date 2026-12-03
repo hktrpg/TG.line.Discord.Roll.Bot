@@ -48,13 +48,19 @@ the quota renews. Personal VIPs get 20 successful uploads per day and a
 group cooldown and a 30-second sender cooldown. Attempt limits are twice the
 upload limits. An ambiguous upload timeout can consume an upload allowance.
 
-The source limit is 30 MiB and five minutes. Attachment caps are 30 MiB on
-Telegram and 20 MiB on Discord. Compatible files are remuxed without encoding.
+Recordings up to 30 minutes can be sent in full when an H.264 MP4 rendition
+(with AAC audio or no audio) fits the attachment budget. The source limit is
+30 MiB. The bot budgets 30 MiB per Telegram request and 20 MiB per Discord
+request. The downloader prefers compatible single-file renditions with a known or
+estimated size within the budget. Compatible long clips keep their original tracks.
 If Instagram or Threads offers a smaller compatible rendition of the same
 video, the bot can combine that rendition with its audio without re-encoding.
-If the attachment is too big or uses incompatible codecs, a source at most
-90 seconds, 1080p or equivalent, and 30 fps can be converted with one low-priority
-encoder thread for up to 30 seconds. Live streams and larger inputs are skipped.
+If the attachment is too big or uses incompatible codecs, recordings up to five
+minutes, 1080p or equivalent, and 30 fps can be converted with one low-priority
+encoder thread. Clips up to 90 seconds have a 30-second encoding deadline.
+Clips over 90 seconds get up to 90 seconds of encoding time and a bitrate
+based on the space available for the attachment. The bot checks the resulting
+file size and duration before upload. Live streams are skipped.
 Before starting, the host must have 256 MiB available. Encoding requires
 512 MiB and at least two available CPUs. Linux checks that one-minute load is
 below 75% of available CPUs. When the container has a memory limit, it also

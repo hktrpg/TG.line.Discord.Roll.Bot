@@ -135,10 +135,14 @@ function compatibleTracks(manifest, maxBytes) {
         bandwidth: Number($(element).attr('bandwidth')) || 0,
     })).filter(track => track.url && track.bytes > 0);
     tracks.sort((left, right) => right.bandwidth - left.bandwidth);
-    const audio = tracks.find(track => track.codec.startsWith('mp4a'));
-    if (!audio && $('AdaptationSet[contentType="audio"]').length > 0) return;
-    const video = tracks.find(track => track.codec.startsWith('avc1') && track.bytes + (audio?.bytes || 0) <= maxBytes - 65_536);
-    return video ? { video: video.url, audio: audio?.url } : undefined;
+    const audioTracks = tracks.filter(track => track.codec.startsWith('mp4a'));
+    if (audioTracks.length === 0 && $('AdaptationSet[contentType="audio"]').length > 0) return;
+    const budget = maxBytes - 65_536;
+    const minAudioBytes = audioTracks.length > 0 ? Math.min(...audioTracks.map(track => track.bytes)) : 0;
+    const video = tracks.find(track => track.codec.startsWith('avc1') && track.bytes + minAudioBytes <= budget);
+    if (!video) return;
+    const audio = audioTracks.find(track => track.bytes + video.bytes <= budget);
+    return { video: video.url, audio: audio?.url };
 }
 
 function threadsPhoto(candidates, { original_width: width, original_height: height }) {

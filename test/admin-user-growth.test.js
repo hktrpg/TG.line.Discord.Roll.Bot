@@ -13,6 +13,7 @@ beforeAll(async () => {
     model = db.model('firstTimeMessage', new mongoose.Schema({ userID: String, botname: String }));
 }, 60_000);
 afterAll(async () => { await db?.close(); await server?.stop(); });
+beforeEach(async () => { await model.deleteMany({}); });
 test('counts unique platform accounts at HK month boundaries including December rollover', async () => {
     const rows = [
         ['a', 'Line', '2026-11-30T15:59:59Z'], ['a', ' LINE ', '2027-01-01T00:00:00Z'],
@@ -23,14 +24,14 @@ test('counts unique platform accounts at HK month boundaries including December 
     await model.insertMany(rows);
     const lines = userGrowthLines(await readUserGrowth(model, month, now), t);
     expect(lines[0]).toBe('4');
-    expect(lines[3]).toBe('+1 (+33.33%) / +2 (+200.00%)');
-    expect(lines[4]).toBe('LINE 3 · +0 (+0.00%) / +2 (+200.00%)');
-    expect(lines[5]).toBe('Telegram 1 · +1 (—) / +0 (—)');
+    expect(lines[3]).toBe('4 (+1, +33.33%) / 3 (+2, +200.00%)');
+    expect(lines[4]).toBe('LINE 3 (+0, +0.00%) / 3 (+2, +200.00%)');
+    expect(lines[5]).toBe('Telegram 1 (+1, —) / 0 (+0, —)');
 });
 test('unknown dates preserve counts but suppress calendar estimates', async () => {
     await model.collection.insertOne({ _id: 'legacy', botname: 'Discord', userID: 'old' });
     const lines = userGrowthLines(await readUserGrowth(model, month, now), t);
-    expect(lines[3]).toBe('unavailable');
+    expect(lines[3]).toBe('1 · unavailable');
     expect(lines).toContain('Discord 1 · unavailable');
 });
 test('an unavailable database is distinct from an empty one', async () => {

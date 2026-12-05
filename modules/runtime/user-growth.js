@@ -50,10 +50,10 @@ function userGrowthLines(rows, t) {
 
     const delta = (added, base) => {
         const rate = base ? '+' + (100 * added / base).toFixed(2) + '%' : '—';
-        return '+' + fmt(added) + ' (' + rate + ')';
+        return fmt(base + added) + ' (+' + fmt(added) + ', ' + rate + ')';
     };
     const months = counts => {
-        if (counts.missing) return key('unavailable');
+        if (counts.missing) return fmt(counts.total) + ' · ' + key('unavailable');
         const { total, current, sincePrevious } = counts;
         return delta(current, total - current) + ' / ' + delta(sincePrevious - current, total - sincePrevious);
     };
@@ -63,7 +63,7 @@ function userGrowthLines(rows, t) {
         key('basis'),
         key('mtd') + ' / ' + key('last_month'),
         months(all),
-        ...ordered.map(([name, counts]) => name + ' ' + fmt(counts.total) + ' · ' + months(counts)),
+        ...ordered.map(([name, counts]) => name + ' ' + months(counts)),
     ];
 }
 

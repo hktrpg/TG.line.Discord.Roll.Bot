@@ -59,6 +59,7 @@ Secret rolls, system dice for many TRPG rulesets, custom dice, role management, 
 1. Copy `.env.copy` to `.env` and fill in bot tokens / MongoDB settings.
 2. `yarn install` then `yarn start` (or use Docker — see [docs/DOCKER_SETUP.md](docs/DOCKER_SETUP.md)).
 3. More project docs live under [`docs/`](docs/).
+4. Open `/theater` for the replay studio. See the [GM and channel setup guide](docs/THEATER.md).
 
 ### Credits
 

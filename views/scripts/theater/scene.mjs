@@ -1,0 +1,363 @@
+import { labelText } from './locale.mjs';
+import { drawDie } from './dice.mjs';
+
+export const W = 1280,
+    H = 720,
+    art = ['observatory', 'library', 'harbor', 'astronomer'];
+export const names = {
+    background: labelText('背景'),
+    portrait: labelText('角色立繪'),
+    dialogue: labelText('對話框'),
+    note: labelText('情報卡'),
+    dice: labelText('擲骰結果'),
+};
+export function layer(kind, extra = {}) {
+    const positions = {
+        background: [640, 360],
+        portrait: [340, 440],
+        dialogue: [640, 608],
+        note: [840, 270],
+        dice: [820, 265],
+    };
+    const [x, y] = positions[kind];
+    return {
+        kind,
+        name: names[kind],
+        x,
+        y,
+        scale: 100,
+        opacity: 100,
+        visible: true,
+        flip: false,
+        filter: 'none',
+        ...extra,
+    };
+}
+export function scene(name, asset = 'observatory', speech = '') {
+    return {
+        name,
+        particle: 'stars',
+        tone: 'none',
+        shade: 24,
+        transition: 'fade',
+        seconds: 6,
+        layers: [
+            layer('background', { asset, name }),
+            layer('portrait', { asset: 'astronomer', name: labelText('莉賽雅') }),
+            layer('dialogue', {
+                speaker: labelText('莉賽雅'),
+                text: speech,
+                box: 'glass',
+                name: labelText('角色對話'),
+            }),
+        ],
+    };
+}
+export function example() {
+    const scenes = [
+        scene(labelText('午夜觀測室'), 'observatory', labelText('你也聽見了嗎？星星之間，似乎有人在低語。')),
+        scene(labelText('禁書之館'), 'library', labelText('這張星圖上，竟然標出了明天的航線。')),
+        scene(labelText('霧港碼頭'), 'harbor', labelText('最後一盞燈熄滅前，我們必須找到那艘船。')),
+    ];
+    scenes[1].particle = 'embers';
+    scenes[2].particle = 'rain';
+    return { version: 1, name: labelText('星軌下的密室'), scenes, assets: {} };
+}
+
+const between = (v, a, b) => Number.isFinite(v) && v >= a && v <= b;
+const str = (v, n) => typeof v === 'string' && v.length <= n;
+export function valid(p) {
+    if (
+        !p ||
+        p.version !== 1 ||
+        !str(p.name, 60) ||
+        !Array.isArray(p.scenes) ||
+        !between(p.scenes.length, 1, 32) ||
+        !p.assets ||
+        typeof p.assets !== 'object' ||
+        Array.isArray(p.assets)
+    )
+        return false;
+    const entries = Object.entries(p.assets);
+    if (
+        entries.length > 40 ||
+        entries.some(
+            ([id, url]) =>
+                !/^img-[a-f0-9-]{36}$/.test(id) ||
+                !str(url, 3_000_000) ||
+                !/^data:image\/webp;base64,[a-zA-Z0-9+/=]+$/.test(url),
+        ) ||
+        entries.reduce((sum, [, url]) => sum + url.length, 0) > 20_000_000
+    )
+        return false;
+    return p.scenes.every(
+        (s) =>
+            s &&
+            str(s.name, 60) &&
+            between(s.seconds, 2, 90) &&
+            between(s.shade, 0, 80) &&
+            ['fade', 'slide', 'cut'].includes(s.transition) &&
+            ['none', 'dusk', 'gold', 'ice', 'mono'].includes(s.tone) &&
+            ['none', 'stars', 'rain', 'snow', 'embers'].includes(s.particle) &&
+            Array.isArray(s.layers) &&
+            s.layers.length <= 16 &&
+            s.layers.every((l) => {
+                if (
+                    !l ||
+                    !str(l.name, 60) ||
+                    !between(l.scale, 20, 200) ||
+                    !between(l.opacity, 0, 100) ||
+                    !between(l.x, 0, W) ||
+                    !between(l.y, 0, H) ||
+                    typeof l.visible !== 'boolean' ||
+                    typeof l.flip !== 'boolean' ||
+                    !['none', 'sepia', 'mono', 'blur', 'contrast', 'pixel'].includes(l.filter)
+                )
+                    return false;
+                if (['background', 'portrait'].includes(l.kind))
+                    return (
+                        art.includes(l.asset) ||
+                        (typeof l.asset === 'string' && Object.hasOwn(p.assets, l.asset))
+                    );
+                if (l.asset != null) return false;
+                if (l.kind === 'dialogue' || l.kind === 'note')
+                    return (
+                        str(l.speaker, 40) && str(l.text, 180) && ['glass', 'paper', 'retro'].includes(l.box)
+                    );
+                return (
+                    l.kind === 'dice' &&
+                    str(l.text, 2000) &&
+                    Number.isInteger(l.style) &&
+                    between(l.style, 0, 9) &&
+                    ['physical', 'text'].includes(l.display) &&
+                    Array.isArray(l.dice) &&
+                    l.dice.length <= 20 &&
+                    l.dice.every(
+                        (d) =>
+                            d &&
+                            Number.isInteger(d.sides) &&
+                            between(d.sides, 2, 100) &&
+                            Number.isInteger(d.value) &&
+                            between(d.value, 1, d.sides),
+                    )
+                );
+            }),
+    );
+}
+export const src = (p, id) => (art.includes(id) ? '/image/theater/' + id + '.webp' : p.assets[id]);
+export async function loadImages(project) {
+    if (!valid(project)) throw new Error(labelText('專案格式或容量不符。'));
+    const images = new Map();
+    for (const id of [...art, ...Object.keys(project.assets)]) {
+        const im = new Image();
+        im.src = src(project, id);
+        await im.decode();
+        if (im.width > 1600 || im.height > 1600) throw new Error(labelText('圖片尺寸超出限制。'));
+        images.set(id, im);
+    }
+    return images;
+}
+const font = '"Microsoft JhengHei","PingFang TC",sans-serif';
+function rounded(c, x, y, w, h, r, color, border) {
+    c.beginPath();
+    c.roundRect(x, y, w, h, r);
+    c.fillStyle = color;
+    c.fill();
+    if (border) {
+        c.strokeStyle = border;
+        c.lineWidth = 1.4;
+        c.stroke();
+    }
+}
+function lines(c, text, w) {
+    const list = [];
+    let line = '';
+    for (const ch of text) {
+        if (ch === '\n' || c.measureText(line + ch).width > w) {
+            list.push(line);
+            line = '';
+        }
+        if (ch !== '\n') line += ch;
+    }
+    return [...list, line];
+}
+function writing(c, text, w, h, initial) {
+    let size = initial,
+        list;
+    do {
+        c.font = '500 ' + size + 'px ' + font;
+        list = lines(c, text, w);
+        if (list.length * size * 1.35 <= h) break;
+        size -= 2;
+    } while (size >= 18);
+    const rows = Math.max(1, Math.floor(h / (size * 1.35)));
+    for (let i = 0; i < Math.min(rows, list.length); i++) {
+        const t = i === rows - 1 && list.length > rows ? list[i] + '…' : list[i];
+        c.fillText(t, 0, size + i * size * 1.35, w);
+    }
+}
+function dialogue(c, l, w, h) {
+    const paper = l.box === 'paper',
+        retro = l.box === 'retro',
+        x = -w / 2,
+        y = -h / 2;
+    rounded(
+        c,
+        x,
+        y,
+        w,
+        h,
+        retro ? 0 : 13,
+        paper ? '#f1e4d3f7' : retro ? '#100f13' : '#15111ee8',
+        retro ? '#fff' : '#b39dc79c',
+    );
+    c.fillStyle = paper ? '#59324c' : '#c4a4ee';
+    c.fillRect(x + 1, y + 16, 4, h - 32);
+    c.font = 'bold 28px ' + font;
+    if (l.speaker) {
+        const label = Math.min(w - 70, c.measureText(l.speaker).width + 62);
+        rounded(c, x + 30, y - 25, label, 48, 8, paper ? '#693752' : '#59417c', '#c9a6ed');
+        c.fillStyle = 'white';
+        c.fillText(l.speaker, x + 61, y + 8, label - 48);
+        c.fillStyle = '#debbff';
+        c.fillText('✧', x + 38, y + 8);
+    }
+    c.fillStyle = paper ? '#291e20' : '#fffafc';
+    c.translate(x + 38, y + 42);
+    writing(c, l.text, w - 92, h - 52, 33);
+}
+function drawRoll(c, l, w, h, spin) {
+    rounded(c, -w / 2, -h / 2, w, h, 18, '#191421ef', '#aa91be');
+    c.font = 'bold 20px ' + font;
+    c.fillStyle = '#c6a3ee';
+    c.fillText(l.name, -w / 2 + 22, -h / 2 + 32);
+    const count = l.display === 'physical' ? l.dice.length : 0;
+    const cols = Math.min(count, 8),
+        rows = Math.ceil(count / 8),
+        d = Math.min(108, (w - 27) / Math.max(cols, 1), 150 / Math.max(rows, 1));
+    for (let i = 0; i < count; i++)
+        drawDie(
+            c,
+            ((i % cols) - (cols - 1) / 2) * d,
+            -h / 2 + 42 + (Math.floor(i / cols) + 0.5) * d,
+            d * 0.48,
+            l.dice[i].sides,
+            l.dice[i].value,
+            l.style,
+            spin,
+        );
+    c.translate(-w / 2 + 22, -h / 2 + 46 + rows * d);
+    c.fillStyle = 'white';
+    writing(c, l.text, w - 44, h - 60 - rows * d, 28);
+}
+function bounds(l, img) {
+    if (l.kind === 'dialogue') return [1176, 142];
+    if (l.kind === 'note') return [450, 240];
+    if (l.kind === 'dice') return [520, 280];
+    const scale =
+        l.kind === 'background'
+            ? Math.max(W / img.width, H / img.height)
+            : Math.min(680 / img.width, 660 / img.height);
+    return [img.width * scale, img.height * scale];
+}
+const pixels = new WeakMap();
+function pixelated(im) {
+    if (!pixels.has(im)) {
+        const cv = document.createElement('canvas');
+        cv.width = Math.max(1, Math.round(im.width / 9));
+        cv.height = Math.max(1, Math.round(im.height / 9));
+        cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
+        pixels.set(im, cv);
+    }
+    return pixels.get(im);
+}
+function paintLayer(c, l, images, spin) {
+    if (!l.visible) return;
+    const im = images.get(l.asset),
+        [w, h] = bounds(l, im),
+        scale = l.scale / 100;
+    c.save();
+    c.translate(l.x, l.y);
+    c.scale(scale, scale);
+    c.globalAlpha = l.opacity / 100;
+    if (im) {
+        if (l.flip) c.scale(-1, 1);
+        c.filter =
+            { sepia: 'sepia(.8)', mono: 'grayscale(1)', blur: 'blur(4px)', contrast: 'contrast(1.4)' }[
+                l.filter
+            ] || 'none';
+        c.imageSmoothingEnabled = l.filter !== 'pixel';
+        c.drawImage(l.filter === 'pixel' ? pixelated(im) : im, -w / 2, -h / 2, w, h);
+    } else if (l.kind === 'dice') drawRoll(c, l, w, h, spin);
+    else dialogue(c, l, w, h);
+    c.restore();
+    return { x: l.x - (w * scale) / 2, y: l.y - (h * scale) / 2, w: w * scale, h: h * scale };
+}
+function effects(c, s) {
+    const g = c.createRadialGradient(640, 340, 260, 640, 340, 730);
+    g.addColorStop(0, 'transparent');
+    g.addColorStop(1, 'rgba(10,5,23,' + s.shade / 100 + ')');
+    c.fillStyle = g;
+    c.fillRect(0, 0, W, H);
+    if (s.tone !== 'none') {
+        c.save();
+        c.globalCompositeOperation = s.tone === 'mono' ? 'saturation' : 'source-over';
+        c.fillStyle = { mono: '#777', dusk: '#9544cc33', gold: '#ffab4830', ice: '#4fbeff30' }[s.tone];
+        c.fillRect(0, 0, W, H);
+        c.restore();
+    }
+}
+export function particles(c, s, time) {
+    if (s.particle === 'none') return;
+    const rain = s.particle === 'rain',
+        snow = s.particle === 'snow',
+        embers = s.particle === 'embers';
+    for (let i = 0; i < (rain ? 100 : 45); i++) {
+        const x = (i * 347 + Math.cos(i * 1.7) * 67 + Math.sin(time + i) * 7 + W) % W;
+        const speed = rain ? 440 : snow ? 45 : embers ? -26 : -6,
+            y = (((i * i * 21.7 + time * speed) % H) + H) % H;
+        c.fillStyle = embers ? '#ffbd6bad' : '#f3e6ffa8';
+        if (rain) {
+            c.strokeStyle = '#d9eaff77';
+            c.beginPath();
+            c.moveTo(x, y);
+            c.lineTo(x - 4, y + 18);
+            c.stroke();
+        } else if (!snow && !embers && i % 7 === 0) {
+            c.font = '16px serif';
+            c.fillText('✦', x, y);
+        } else {
+            c.beginPath();
+            c.arc(x, y, ((i % 3) + 1) * (snow ? 1.6 : 0.75), 0, Math.PI * 2);
+            c.fill();
+        }
+    }
+}
+export function render(canvas, s, images, { time = 0, mini = false, spin = 0 } = {}) {
+    const c = canvas.getContext('2d');
+    c.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
+    c.fillStyle = '#211b2b';
+    c.fillRect(0, 0, W, H);
+    const lastImage = s.layers.findLastIndex((l) => l.asset && l.visible);
+    if (lastImage === -1) effects(c, s, time);
+    const boxes = s.layers.map((l, i) => {
+        const box = mini && l.kind !== 'background' ? null : paintLayer(c, l, images, spin);
+        if (i === lastImage) effects(c, s, time);
+        return box;
+    });
+    if (!mini) {
+        c.font = '500 22px ' + font;
+        const width = Math.min(470, c.measureText(s.name).width + 65);
+        rounded(c, 31, 30, width, 42, 22, '#191525c9', '#baa1cb88');
+        c.fillStyle = '#ddbdff';
+        c.fillText('✧', 45, 58);
+        c.fillStyle = '#fff';
+        c.fillText(s.name, 75, 58, width - 56);
+    }
+    particles(c, s, time);
+    return boxes;
+}
+export const blob = (canvas, type = 'image/jpeg') =>
+    new Promise((resolve, reject) =>
+        canvas.toBlob((b) => (b ? resolve(b) : reject(new Error(labelText('無法匯出圖片。')))), type, 0.89),
+    );

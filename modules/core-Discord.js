@@ -13,6 +13,7 @@ const CLUSTER_RESPAWN_READY_MS = 120_000;
 
 const agenda = require('../modules/runtime/schedule')?.agenda;
 const channelSecret = process.env.DISCORD_CHANNEL_SECRET;
+if (process.env.THEATER_CHANNELS_ENABLED === 'true') require('./theater/delivery').startDelivery('Discord');
 const childProcess = require('node:child_process');
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { ClusterManager, HeartbeatManager } = require('discord-hybrid-sharding');

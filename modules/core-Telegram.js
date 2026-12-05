@@ -151,6 +151,7 @@ TGclient.on('message:text', (ctx) => {
         // After message arrives, automatically jump to analytics.js for dice group analysis
         // If you want to add or modify dice groups, just modify the conditions in analytics.js and the dice group files in ROLL, then add explanations in HELP.JS.
         const groupGms = privatemsg > 1 ? await darkRolling.getCurrentGroupGms(groupid) : undefined;
+        const theaterTopic = /(?:^|\s)\.admin\s+theater\b/i.test(inputStr) ? options.message_thread_id || "" : "";
         const tgReplyTarget = {
             botname: 'Telegram',
             chatId: groupid || ctx.chat?.id || userid,
@@ -169,7 +170,7 @@ TGclient.on('message:text', (ctx) => {
                 userrole: userrole,
                 botname: "Telegram",
                 displayname: displayname,
-                channelid: "",
+                channelid: theaterTopic,
                 membercount: membercount,
                 titleName: titleName,
                 tgDisplayname: tgDisplayname,
@@ -186,7 +187,7 @@ TGclient.on('message:text', (ctx) => {
                     userrole: userrole,
                     botname: "Telegram",
                     displayname: displayname,
-                    channelid: "",
+                    channelid: theaterTopic,
                     membercount: membercount,
                     titleName: titleName,
                     tgDisplayname: tgDisplayname,
@@ -546,6 +547,7 @@ async function __sendMeMessage({ ctx, rplyVal, }) {
     return;
 }
 
+if (process.env.THEATER_CHANNELS_ENABLED === 'true') require('./theater/delivery').startDelivery('Telegram');
 TGclient.start({
     onStart: (botInfo) => {
         robotName = botInfo.username || '';

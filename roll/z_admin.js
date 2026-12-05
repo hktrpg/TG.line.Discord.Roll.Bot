@@ -653,6 +653,9 @@ const rollDiceCommand = async function ({
     // Handle different functions based on command type
     if (isAdminCommand) {
         switch (true) {
+            case /^theater$/i.test(mainMsg[1]):
+                rply.text = await require('../modules/theater/delivery').bindChannel({ botname, groupid, channelid, titleName, userrole, userid, code: mainMsg[2] });
+                return rply;
             case /^help$/i.test(mainMsg[1]) || !mainMsg[1]:
                 rply.text = getHelpMessage(i18nParams);
                 rply.quotes = true;

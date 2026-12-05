@@ -30,6 +30,7 @@ const courtMessage = require('./chat/logs').courtMessage || function () {};
 // create LINE SDK client (CommonJS format for v10.x)
 const channelKeyword = process.env.DISCORD_CHANNEL_KEYWORD || "";
 const client = new line.messagingApi.MessagingApiClient(config);
+if (process.env.THEATER_CHANNELS_ENABLED === 'true') require('./theater/delivery').startDelivery('Line');
 const newMessage = require('./chat/message');
 const i18n = require('./i18n/i18n.js');
 

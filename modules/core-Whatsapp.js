@@ -286,6 +286,12 @@ async function startUpInner() {
 			puppeteer: (isHeroku) ? herokuPuppeteer : normalPuppeteer
 		});
 		whatsappClient = client;
+		if (process.env.THEATER_CHANNELS_ENABLED === 'true') client.on('ready', () => {
+			require('./theater/delivery').startDelivery('Whatsapp', async (target, job) => {
+				const message = await whatsappClient.sendMessage(target.channel, new MessageMedia('image/jpeg', job.image, 'scene.jpg'));
+				if (!message?.id) throw new Error('missing receipt');
+			});
+		});
 
 		// Attach all event listeners BEFORE starting initialize(), so we never miss early
 		// 'qr', 'authenticated', or internal state events emitted during the first moments

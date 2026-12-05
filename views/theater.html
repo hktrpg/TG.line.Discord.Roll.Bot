@@ -8,6 +8,7 @@
         <title>劇場工作室 · HKTRPG</title>
         <link rel="stylesheet" href="/css/theater.css" />
         <script src="/common/www-locale-head.js"></script>
+        <script type="importmap">{"imports":{"three":"/theater-vendor/build/three.module.js","three/addons/":"/theater-vendor/examples/jsm/"}}</script>
         <script type="module" src="/scripts/theater/studio.mjs"></script>
     </head>
     <body>
@@ -40,7 +41,27 @@
                         <div class="panelhead">
                             <i data-i="monitor"></i>
                             <h2>舞台預覽</h2>
-                            <span class="push ratio">16:9</span
+                            <button
+                                type="button"
+                                class="icon bare push"
+                                id="undo"
+                                aria-label="復原"
+                                aria-keyshortcuts="Control+Z Meta+Z"
+                                disabled
+                            >
+                                <i data-i="undo"></i>
+                            </button>
+                            <button
+                                type="button"
+                                class="icon bare"
+                                id="redo"
+                                aria-label="重做"
+                                aria-keyshortcuts="Control+Y Control+Shift+Z Meta+Shift+Z"
+                                disabled
+                            >
+                                <i data-i="redo"></i>
+                            </button>
+                            <span class="ratio">16:9</span
                             ><button class="icon bare" id="expand" aria-label="放大舞台">
                                 <i data-i="expand"></i>
                             </button>
@@ -76,6 +97,7 @@
                             ><button class="bare push" id="manage"><i data-i="settings"></i>管理</button>
                         </div>
                         <div id="timeline"></div>
+                        <button class="bare" id="openSceneLibrary"><i data-i="folder"></i>場景庫</button>
                     </section>
                 </div>
                 <aside class="panel">
@@ -87,7 +109,25 @@
                         <button data-tab="layers" aria-pressed="true"><i data-i="stack"></i>圖層</button
                         ><button data-tab="effects" aria-pressed="false"><i data-i="stars"></i>特效</button
                         ><button data-tab="dice" aria-pressed="false"><i data-i="dice"></i>擲骰</button>
+                        <button data-tab="script" aria-pressed="false"><i data-i="note"></i>劇本</button>
                     </nav>
+                    <div id="script" class="tab" hidden>
+                        <label
+                            >劇本台詞<textarea
+                                id="scriptText"
+                                rows="6"
+                                maxlength="12000"
+                                aria-describedby="scriptHint"
+                            ></textarea>
+                        </label>
+                        <p id="scriptHint">每行一句。用「角色：台詞」指定說話者，單寫台詞會當旁白。</p>
+                        <label>搜尋台詞<input type="search" id="cueFilter" /></label>
+                        <label>本幕台詞<select id="cueList" size="5"></select></label>
+                        <div class="actions">
+                            <button id="showCue">顯示所選</button><button id="nextCue">下一句</button>
+                        </div>
+                        <button id="publishCue" class="primary wide">發佈所選給玩家</button>
+                    </div>
                     <div id="layers" class="tab">
                         <div class="sectionhead">
                             <h3>圖層堆疊</h3>
@@ -213,6 +253,25 @@
             </details>
             <output id="shareStatus" role="status"></output>
         </dialog>
+        <dialog id="sceneLibrary">
+            <header>
+                <h2>場景庫</h2>
+                <button class="icon bare" data-close aria-label="關閉"><i data-i="close"></i></button>
+            </header>
+            <label>存檔名稱<input id="saveSceneName" maxlength="60" /></label
+            ><button id="saveScene">儲存此幕</button>
+            <label>此瀏覽器已儲存的場景<select id="savedScenes" size="4"></select></label>
+            <div class="actions">
+                <button class="primary" id="loadSavedScene">加入場景序列</button
+                ><button id="removeSavedScene">刪除存檔</button>
+            </div>
+            <hr />
+            <div class="actions">
+                <button id="exportScene">下載此幕</button><button id="importScene">從檔案加入</button>
+            </div>
+            <input type="file" accept=".json,application/json" id="sceneFile" hidden />
+            <output role="status" id="libraryStatus"></output>
+        </dialog>
         <dialog id="show">
             <header>
                 <h2 id="showTitle"></h2>
@@ -220,6 +279,7 @@
             </header>
             <div id="showDesk"></div>
         </dialog>
+        <input id="modelFile" type="file" accept=".glb,.gltf,.obj" hidden />
         <input id="upload" hidden type="file" accept="image/png,image/jpeg,image/webp" /><input
             id="importFile"
             hidden

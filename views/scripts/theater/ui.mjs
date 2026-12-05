@@ -1,6 +1,9 @@
 import { labelText } from './locale.mjs';
 export const $ = (id) => document.querySelector('#' + id);
 const glyphs = {
+    model: 'M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10',
+    undo: 'M9 4L3 10l6 5 M4 10h10a6 6 0 0 1 0 12',
+    redo: 'M15 4l6 6-6 5 M20 10H10a6 6 0 0 0 0 12',
     stack: 'M3 8l9-5 9 5-9 5z M3 13l9 5 9-5 M3 17l9 5 9-5',
     check: 'M21 12a9 9 0 1 1-5-8 M8 11l4 4 9-10',
     folder: 'M3 5h7l2 3h9v11H3z',

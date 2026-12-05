@@ -3,7 +3,7 @@ import { materials, drawDie } from './dice.mjs';
 import { layer } from './scene.mjs';
 import { $, api, button, node, run, reduced, download } from './ui.mjs';
 
-export function initRoll({ add, selected, scene, change }) {
+export function initRoll({ add, selected, scene, beforeChange, change }) {
     let result = null,
         style = 0,
         display = 'physical',
@@ -88,7 +88,8 @@ export function initRoll({ add, selected, scene, change }) {
     }
     function apply() {
         const l = selected();
-        if (l?.kind === 'dice') {
+        if (l?.kind === 'dice' && (l.style !== style || l.display !== display)) {
+            beforeChange();
             Object.assign(l, { style, display });
             change();
         }

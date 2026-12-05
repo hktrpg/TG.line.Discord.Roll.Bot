@@ -1,6 +1,21 @@
 import { labelText, localizePage } from './locale.mjs';
 import { $, icon, button, node, run, toast, reduced, download } from './ui.mjs';
-import { W, H, layer, scene, example, names, render, src, valid, loadImages } from './scene.mjs';
+import {
+    W,
+    H,
+    layer,
+    scene,
+    example,
+    names,
+    render,
+    src,
+    valid,
+    loadImages,
+    releaseModels,
+} from './scene.mjs';
+import { initScript } from './script.mjs';
+import { initSceneLibrary, sceneFile } from './scene-library.mjs';
+import { createHistory } from './history.mjs';
 import { openStore } from './storage.mjs';
 import { initRoll } from './roll.mjs';
 import { initShare } from './share.mjs';
@@ -22,7 +37,8 @@ let project,
     raf,
     lastPaint,
     spinUntil = 0;
-let rollUI,
+let refreshScript,
+    rollUI,
     authorVersion = 0,
     saveTimer,
     chain = Promise.resolve(),
@@ -57,7 +73,80 @@ function save() {
         });
     return chain;
 }
+// Image data URLs are immutable. Copy the asset map and share its strings across edits.
+const edits = createHistory(() => ({
+    draft: { ...project, scenes: structuredClone(project.scenes), assets: { ...project.assets } },
+    idx,
+    selected,
+}));
+function historyButtons() {
+    $('undo').disabled = loading || !edits.canUndo;
+    $('redo').disabled = loading || !edits.canRedo;
+}
+function finishEdit(key) {
+    edits.finish(key);
+    historyButtons();
+}
+async function restoreEdit(redo) {
+    if (loading || drag || document.querySelector('dialog[open]')) return;
+    loading = true;
+    $('studio').inert = true;
+    stop();
+    try {
+        await edits.restore(
+            redo,
+            (state) => loadImages(state.draft, images),
+            (state, cache) => {
+                project = state.draft;
+                releaseModels(images, cache);
+                images = cache;
+                idx = state.idx;
+                selected = state.selected;
+                spinUntil = 0;
+                rollUI?.(true);
+                update();
+                changed();
+            },
+        );
+    } finally {
+        loading = false;
+        $('studio').inert = false;
+        historyButtons();
+    }
+}
+function historyControls() {
+    for (const action of ['undo', 'redo']) {
+        const control = $(action);
+        control.title = control.getAttribute('aria-label');
+        control.addEventListener(
+            'click',
+            run(() => restoreEdit(action === 'redo')),
+        );
+    }
+    document.addEventListener(
+        'keydown',
+        run((event) => {
+            if (
+                event.defaultPrevented ||
+                event.isComposing ||
+                event.keyCode === 229 ||
+                event.altKey ||
+                !(event.ctrlKey || event.metaKey) ||
+                document.querySelector('dialog[open]')
+            )
+                return;
+            const el = event.target;
+            if (el.isContentEditable || el.closest?.('textarea, input:not([type="range"])')) return;
+            const key = event.key.toLowerCase();
+            if (key !== 'z' && !(key === 'y' && !event.shiftKey)) return;
+            event.preventDefault();
+            return restoreEdit(key === 'y' || event.shiftKey);
+        }),
+    );
+    historyButtons();
+}
 function changed() {
+    historyButtons();
     dirty = true;
     authorVersion++;
     status(labelText('儲存中'));
@@ -111,6 +200,8 @@ function menu(title, options) {
 function rename(o) {
     const name = prompt(labelText('名稱'), o.name)?.trim();
     if (!name) return;
+    if (o.name === name.slice(0, 60)) return;
+    edits.before();
     o.name = name.slice(0, 60);
     update();
     changed();
@@ -128,6 +219,7 @@ function newScene(duplicate = false) {
         s.layers.splice(1, 1);
         s.layers[1].speaker = labelText('旁白');
     }
+    edits.before();
     project.scenes.splice(idx + 1, 0, s);
     goto(idx + 1);
     changed();
@@ -137,12 +229,15 @@ function prune() {
     for (const id of Object.keys(project.assets))
         if (!keep.has(id)) {
             delete project.assets[id];
+            images.get(id)?.dispose?.();
             images.delete(id);
         }
 }
 function manage() {
     stop();
     const reorder = (delta) => {
+        if (idx === bound(idx + delta, project.scenes.length - 1)) return;
+        edits.before();
         idx = move(project.scenes, idx, idx + delta);
         update();
         changed();
@@ -157,6 +252,7 @@ function manage() {
             () => {
                 if (project.scenes.length < 2) return toast(labelText('至少保留一幕。'));
                 if (confirm(labelText('刪除「') + current().name + '」？')) {
+                    edits.before();
                     project.scenes.splice(idx, 1);
                     prune();
                     goto(Math.min(idx, project.scenes.length - 1));
@@ -211,6 +307,7 @@ function update() {
     stack();
     props();
     rollUI?.();
+    refreshScript?.();
 }
 function goto(i, auto = false) {
     if (!auto) stop();
@@ -271,6 +368,8 @@ function select(i) {
     rollUI();
 }
 function reorder(from, to) {
+    if (from === bound(to, layers().length - 1)) return;
+    edits.before();
     selected = move(layers(), from, to);
     changed();
     select(selected);
@@ -287,6 +386,7 @@ function layerMenu(i) {
             labelText('刪除圖層'),
             () => {
                 if (!confirm(labelText('刪除「') + chosen().name + '」？')) return;
+                edits.before();
                 layers().splice(i, 1);
                 prune();
                 changed();
@@ -317,7 +417,11 @@ function stack() {
         const pick = button('', () => select(i), 'pick');
         const grip = node('span', undefined, 'grip');
         grip.append(icon('grip'));
-        if (l.asset) {
+        if (l.kind === 'model') {
+            const badge = node('span', undefined, 'swatch');
+            badge.append(icon('model'));
+            pick.append(badge);
+        } else if (l.asset) {
             const img = node('img');
             img.src = src(project, l.asset);
             img.alt = '';
@@ -333,6 +437,7 @@ function stack() {
         const eye = button(
             '',
             () => {
+                edits.before();
                 l.visible = !l.visible;
                 stack();
                 changed();
@@ -382,10 +487,17 @@ function props() {
         } else el.maxLength = config.length;
         el.value = l[key];
         el.addEventListener('input', () => {
-            l[key] = config.max ? Number(el.value) : el.value;
+            const previous = l[key],
+                next = config.max ? Number(el.value) : el.value;
+            if (previous === next) return;
+            if (config.options) edits.before();
+            else edits.before(el, () => l[key] === previous);
+            l[key] = next;
             if (value) value.textContent = el.value + (config.unit || '');
             changed();
         });
+        el.addEventListener('blur', () => finishEdit(el));
+        if (config.max) el.addEventListener('change', () => finishEdit(el));
         label.append(el);
         parent.append(label);
     }
@@ -405,7 +517,10 @@ function props() {
             },
         });
     }
-    if (l.asset) {
+    if (l.kind === 'model') {
+        field(dest, labelText('水平旋轉'), 'yaw', { min: -180, max: 180, unit: '°' });
+        field(dest, labelText('俯仰角度'), 'pitch', { min: -90, max: 90, unit: '°' });
+    } else if (l.asset) {
         dest.append(button(labelText('更換圖片'), () => artMenu(l.kind, l)));
         field(dest, labelText('濾鏡'), 'filter', {
             options: {
@@ -419,6 +534,7 @@ function props() {
         });
         dest.append(
             button(labelText('水平翻轉'), () => {
+                edits.before();
                 l.flip = !l.flip;
                 changed();
             }),
@@ -438,10 +554,15 @@ function props() {
     field(position, labelText('垂直位置'), 'y', { max: H });
     field(position, labelText('縮放'), 'scale', { min: 20, max: 200, unit: '%' });
 }
-function add(l) {
+function add(l, asset) {
     stop();
     if (layers().length >= 16) throw new Error(labelText('每幕最多 16 個圖層。'));
     const i = l.kind === 'background' ? 0 : layers().length;
+    edits.before();
+    if (asset) {
+        project.assets[l.asset] = asset.data;
+        images.set(l.asset, asset.image);
+    }
     layers().splice(i, 0, l);
     selected = i;
     if (l.kind === 'dice') {
@@ -455,6 +576,7 @@ function addMenu() {
     stop();
     menu(labelText('新增圖層'), [
         [labelText('背景'), () => artMenu('background')],
+        [labelText('3D 模型'), modelMenu],
         [labelText('角色立繪'), () => artMenu('portrait')],
         [
             labelText('對話框'),
@@ -467,22 +589,102 @@ function addMenu() {
         [labelText('擲骰結果'), () => tab('dice')],
     ]);
 }
+let modelPicker;
+function modelMenu() {
+    const origin = current();
+    async function insert(file) {
+        const { readModelFile, loadModel } = await import('./model.mjs');
+        const data = await readModelFile(file),
+            id = 'model-' + crypto.randomUUID();
+        const model = layer('model', {
+            asset: id,
+            name: file.name.replace(/\.[^.]+$/, '').slice(0, 60),
+            yaw: 0,
+            pitch: 0,
+        });
+        if (!valid({ ...project, assets: { ...project.assets, [id]: data } }))
+            throw new Error(labelText('專案素材容量不足。'));
+        if (origin.layers.length >= 16) throw new Error(labelText('每幕最多 16 個圖層。'));
+        const image = await loadModel(data);
+        if (
+            loading ||
+            origin !== current() ||
+            origin.layers.length >= 16 ||
+            !valid({ ...project, assets: { ...project.assets, [id]: data } })
+        ) {
+            image.dispose();
+            throw new Error(labelText('場景已變更，請重試。'));
+        }
+        add(model, { data, image });
+    }
+    menu(labelText('3D 模型'), [
+        [
+            labelText('匯入 GLB、glTF 或 OBJ'),
+            () => {
+                const input = $('modelFile');
+                input.value = '';
+                modelPicker?.abort();
+                modelPicker = new AbortController();
+                input.addEventListener(
+                    'change',
+                    run(async () => {
+                        const file = input.files[0];
+                        if (file) await insert(file);
+                    }),
+                    { once: true, signal: modelPicker.signal },
+                );
+                input.click();
+            },
+        ],
+        [
+            labelText('示範八面體'),
+            () =>
+                insert(
+                    new File(
+                        [
+                            `v 0 1 0
+v 1 0 0
+v 0 0 1
+v -1 0 0
+v 0 0 -1
+v 0 -1 0
+f 1 3 2
+f 1 4 3
+f 1 5 4
+f 1 2 5
+f 6 2 3
+f 6 3 4
+f 6 4 5
+f 6 5 2`,
+                        ],
+                        labelText('示範八面體') + '.obj',
+                    ),
+                ),
+        ],
+    ]);
+}
 let uploadController;
 function artMenu(kind, replace) {
     uploadController?.abort();
     uploadController = new AbortController();
     stop();
     const origin = current();
-    function use(id, name) {
+    function use(id, name, asset) {
         if (origin !== current() || (replace && !layers().includes(replace)))
             throw new Error(labelText('場景已變更，請重新選圖。'));
         if (replace) {
+            if (replace.asset === id && replace.name === name.slice(0, 60)) return;
+            edits.before();
+            if (asset) {
+                project.assets[id] = asset.data;
+                images.set(id, asset.image);
+            }
             replace.asset = id;
             replace.name = name.slice(0, 60);
             prune();
             update();
             changed();
-        } else add(layer(kind, { asset: id, name: name.slice(0, 60) }));
+        } else add(layer(kind, { asset: id, name: name.slice(0, 60) }), asset);
     }
     const presets =
         kind === 'background'
@@ -522,13 +724,7 @@ function artMenu(kind, replace) {
                         const id = 'img-' + crypto.randomUUID();
                         if (!valid({ ...project, assets: { ...project.assets, [id]: data } }))
                             throw new Error(labelText('圖片格式不支援或超過專案容量。'));
-                        images.set(id, im);
-                        project.assets[id] = data;
-                        try {
-                            use(id, file.name);
-                        } finally {
-                            prune();
-                        }
+                        if (!loading) use(id, file.name, { data, image: im });
                     }),
                     { once: true, signal: uploadController.signal },
                 );
@@ -556,27 +752,98 @@ function canvasControls() {
     stage.addEventListener('pointermove', (e) => {
         if (!drag || drag.id !== e.pointerId) return;
         const [x, y] = point(e);
-        drag.l.x = Math.round(bound(x - drag.dx, W));
-        drag.l.y = Math.round(bound(y - drag.dy, H));
+        const nextX = Math.round(bound(x - drag.dx, W)),
+            nextY = Math.round(bound(y - drag.dy, H));
+        const l = drag.l,
+            startX = l.x,
+            startY = l.y;
+        if (nextX === startX && nextY === startY) return;
+        edits.before(drag, () => l.x === startX && l.y === startY);
+        l.x = nextX;
+        l.y = nextY;
         changed();
     });
     stage.addEventListener('lostpointercapture', () => {
+        if (drag) finishEdit(drag);
         drag = null;
         props();
     });
 }
+function showCue(cue, index) {
+    stop();
+    const s = current(),
+        list = layers();
+    let target = chosen()?.kind === 'dialogue' ? chosen() : list.findLast((l) => l.kind === 'dialogue');
+    if (!target && list.length >= 16) throw new Error(labelText('每幕最多 16 個圖層。'));
+    if (
+        s.cueIndex === index &&
+        target?.speaker === cue.speaker &&
+        target.text === cue.text &&
+        target.visible &&
+        target.opacity
+    )
+        return;
+    edits.before();
+    if (!target) {
+        target = layer('dialogue', { box: 'glass' });
+        list.push(target);
+    }
+    Object.assign(target, cue, { visible: true, opacity: target.opacity || 100 });
+    selected = list.indexOf(target);
+    s.cueIndex = index;
+    update();
+    changed();
+}
+
+async function insertSavedScene(file) {
+    if (!valid(file) || file.scenes.length !== 1) throw new Error(labelText('請選有效的單幕場景檔。'));
+    if (project.scenes.length >= 32) throw new Error(labelText('最多 32 幕。'));
+    const version = authorVersion,
+        origin = current();
+    const s = structuredClone(file.scenes[0]),
+        assets = { ...project.assets };
+    for (const old of new Set(s.layers.map((l) => l.asset).filter((id) => Object.hasOwn(file.assets, id)))) {
+        const id =
+            Object.hasOwn(assets, old) && assets[old] !== file.assets[old]
+                ? old.split('-')[0] + '-' + crypto.randomUUID()
+                : old;
+        assets[id] = file.assets[old];
+        if (id !== old) for (const l of s.layers) if (l.asset === old) l.asset = id;
+    }
+    const scenes = [...project.scenes];
+    scenes.splice(idx + 1, 0, s);
+    const next = { ...project, assets, scenes };
+    const cache = await loadImages(next, images);
+    if (version !== authorVersion || current() !== origin || loading) {
+        releaseModels(cache, images);
+        throw new Error(labelText('場景已變更，請重試。'));
+    }
+    edits.before();
+    project = next;
+    releaseModels(images, cache);
+    images = cache;
+    goto(idx + 1);
+    changed();
+}
+
 async function replaceProject(draft) {
     if (loading) return;
     loading = true;
     try {
         const cache = await loadImages(draft);
-        if (!confirm(labelText('將取代目前草稿。已匯出需要保留的專案嗎？'))) return;
+        if (!confirm(labelText('將取代目前草稿。已匯出需要保留的專案嗎？'))) {
+            releaseModels(cache, images);
+            return;
+        }
+        edits.clear();
         project = draft;
+        releaseModels(images, cache);
         images = cache;
         goto(0);
         changed();
     } finally {
         loading = false;
+        historyButtons();
     }
 }
 function projects() {
@@ -619,7 +886,20 @@ async function studio() {
         store = null;
     }
     project = stored || example();
-    images = await loadImages(project);
+    try {
+        images = await loadImages(project);
+    } catch (error) {
+        if (stored)
+            $('studio').before(
+                button(labelText('匯出專案'), () =>
+                    download(
+                        new Blob([JSON.stringify(stored)], { type: 'application/json' }),
+                        stored.name + '.json',
+                    ),
+                ),
+            );
+        throw error;
+    }
     $('studio').hidden = false;
     selected = layers().length - 1;
     for (const b of document.querySelectorAll('[data-tab]'))
@@ -628,7 +908,10 @@ async function studio() {
         const el = $(id);
         el.addEventListener('change', () => {
             if (id === 'seconds') el.value = Math.max(2, Math.min(90, Number(el.value) || 6));
-            current()[id] = ['seconds', 'shade'].includes(id) ? Number(el.value) : el.value;
+            const value = ['seconds', 'shade'].includes(id) ? Number(el.value) : el.value;
+            if (current()[id] === value) return;
+            edits.before();
+            current()[id] = value;
             changed();
         });
     }
@@ -654,8 +937,9 @@ async function studio() {
     $('prev').addEventListener('click', () => goto(idx - 1));
     $('next').addEventListener('click', () => goto(idx + 1));
     $('play').addEventListener('click', play);
+    historyControls();
     canvasControls();
-    initShare(
+    const publishCue = initShare(
         () => {
             stop();
             spinUntil = 0;
@@ -664,7 +948,15 @@ async function studio() {
         },
         (canvas, s) => render(canvas, s, images),
     );
-    rollUI = initRoll({ add, scene: current, selected: chosen, change: changed });
+    refreshScript = initScript({ current, edits, changed, finishEdit, apply: showCue, publish: publishCue });
+    initSceneLibrary(() => sceneFile(project, current()), insertSavedScene);
+    rollUI = initRoll({
+        add,
+        scene: current,
+        selected: chosen,
+        beforeChange: () => edits.before(),
+        change: changed,
+    });
     update();
     if (!store) status(labelText('僅此分頁'));
     else if (stored) status(labelText('已自動儲存'));

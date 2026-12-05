@@ -1,6 +1,10 @@
 'use strict';
 const { randomUUID } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
+
+test('editing history, cue parsing and portable 3D scene files', () => {
+    execFileSync(process.execPath, [require.resolve('./fixtures/theater-editing.mjs')]);
+});
 const express = require('express');
 const mongoose = require('mongoose');
 const sharp = require('sharp');

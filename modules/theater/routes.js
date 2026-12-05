@@ -102,7 +102,27 @@ function limit(points, duration, global = false) {
 }
 
 function mountTheater(app, getDb = () => mongoose.connection.db) {
-    app.get(['/theater', '/theater.html'], (req, res) => res.sendFile(path.join(root, 'theater.html')));
+    const threeRoot = path.resolve(path.dirname(require.resolve('three')), '..');
+    for (const file of [
+        'build/three.module.js',
+        'build/three.core.js',
+        'examples/jsm/loaders/GLTFLoader.js',
+        'examples/jsm/loaders/OBJLoader.js',
+        'examples/jsm/utils/SkeletonUtils.js',
+        'examples/jsm/utils/BufferGeometryUtils.js',
+    ]) {
+        app.get('/theater-vendor/' + file, (req, res) => res.sendFile(path.join(threeRoot, file)));
+    }
+    // glTF buffers and embedded textures are decoded through local data/blob fetches.
+    const theaterPolicy = require('helmet').contentSecurityPolicy({
+        directives: {
+            ...require('../config/csp'),
+            connectSrc: ["'self'", 'data:', 'blob:'],
+        },
+    });
+    app.get(['/theater', '/theater.html'], theaterPolicy, (req, res) =>
+        res.sendFile(path.join(root, 'theater.html')),
+    );
     const api = express.Router();
     app.use('/api/theater', api);
     api.use((req, res, next) => {

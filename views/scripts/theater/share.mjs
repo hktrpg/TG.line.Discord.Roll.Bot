@@ -1,5 +1,5 @@
 import { labelText } from './locale.mjs';
-import { $, api, wait, download } from './ui.mjs';
+import { $, api, wait, download, toast } from './ui.mjs';
 import { blob } from './scene.mjs';
 const prefix = 'theater/rooms';
 const store = 'hktrpg-theater-room-1';
@@ -92,16 +92,15 @@ export function initShare(getScene, renderStill) {
             if (pending) say(labelText('上次傳送仍待確認，請先查詢結果。'));
         });
     });
-    $('publish').addEventListener('click', () =>
-        task(async () => {
-            await ensure();
-            const { name, seconds, particle, transition } = captured;
-            const params = new URLSearchParams({ revision, name, seconds, particle, transition });
-            const result = await owner('publish?' + params, post(await blob(baseFrame)));
-            revision = result.revision;
-            say(labelText('已發佈第 ') + revision + labelText(' 幕。'));
-        }),
-    );
+    async function publishFrame() {
+        await ensure();
+        const { name, seconds, particle, transition } = captured;
+        const params = new URLSearchParams({ revision, name, seconds, particle, transition });
+        const result = await owner('publish?' + params, post(await blob(baseFrame)));
+        revision = result.revision;
+        return labelText('已發佈第 ') + revision + labelText(' 幕。');
+    }
+    $('publish').addEventListener('click', () => task(async () => say(await publishFrame())));
     $('endRoom').addEventListener('click', () =>
         task(async () => {
             if (!confirm(labelText('關閉後玩家連結和頻道配對將失效。確定關閉？'))) return;
@@ -191,4 +190,24 @@ export function initShare(getScene, renderStill) {
             say(labelText('等待逾時，請查詢傳送結果。'));
         }),
     );
+    return async function publishCue() {
+        if (busy) throw new Error(labelText('請等上次操作完成。'));
+        if (!room || Date.parse(room.expires) <= Date.now() || revision === undefined) {
+            $('sharing').click();
+            return;
+        }
+        busy = true;
+        controls();
+        try {
+            captured = getScene();
+            renderStill(baseFrame, { ...captured, particle: 'none' });
+            toast(await publishFrame());
+        } catch (error) {
+            if ([403, 409].includes(error.status)) revision = undefined;
+            throw error;
+        } finally {
+            busy = false;
+            controls();
+        }
+    };
 }

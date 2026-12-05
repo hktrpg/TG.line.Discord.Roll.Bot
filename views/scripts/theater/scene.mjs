@@ -7,6 +7,7 @@ export const W = 1280,
 export const names = {
     background: labelText('背景'),
     portrait: labelText('角色立繪'),
+    model: labelText('3D 模型'),
     dialogue: labelText('對話框'),
     note: labelText('情報卡'),
     dice: labelText('擲骰結果'),
@@ -15,6 +16,7 @@ export function layer(kind, extra = {}) {
     const positions = {
         background: [640, 360],
         portrait: [340, 440],
+        model: [640, 340],
         dialogue: [640, 608],
         note: [840, 270],
         dice: [820, 265],
@@ -81,12 +83,18 @@ export function valid(p) {
     const entries = Object.entries(p.assets);
     if (
         entries.length > 40 ||
-        entries.some(
-            ([id, url]) =>
+        entries.some(([id, url]) => {
+            if (/^model-[a-f0-9-]{36}$/.test(id))
+                return (
+                    !str(url, 11_185_000) ||
+                    !/^data:model\/(?:gltf-binary|gltf\+json|obj);base64,[A-Za-z0-9+/=]+$/.test(url)
+                );
+            return (
                 !/^img-[a-f0-9-]{36}$/.test(id) ||
                 !str(url, 3_000_000) ||
-                !/^data:image\/webp;base64,[a-zA-Z0-9+/=]+$/.test(url),
-        ) ||
+                !/^data:image\/webp;base64,[A-Za-z0-9+/=]+$/.test(url)
+            );
+        }) ||
         entries.reduce((sum, [, url]) => sum + url.length, 0) > 20_000_000
     )
         return false;
@@ -94,6 +102,8 @@ export function valid(p) {
         (s) =>
             s &&
             str(s.name, 60) &&
+            (s.script === undefined || str(s.script, 12_000)) &&
+            (s.cueIndex === undefined || (Number.isInteger(s.cueIndex) && between(s.cueIndex, -1, 12_000))) &&
             between(s.seconds, 2, 90) &&
             between(s.shade, 0, 80) &&
             ['fade', 'slide', 'cut'].includes(s.transition) &&
@@ -114,10 +124,20 @@ export function valid(p) {
                     !['none', 'sepia', 'mono', 'blur', 'contrast', 'pixel'].includes(l.filter)
                 )
                     return false;
+                if (l.kind === 'model')
+                    return (
+                        typeof l.asset === 'string' &&
+                        l.asset.startsWith('model-') &&
+                        Object.hasOwn(p.assets, l.asset) &&
+                        between(l.yaw, -180, 180) &&
+                        between(l.pitch, -90, 90)
+                    );
                 if (['background', 'portrait'].includes(l.kind))
                     return (
                         art.includes(l.asset) ||
-                        (typeof l.asset === 'string' && Object.hasOwn(p.assets, l.asset))
+                        (typeof l.asset === 'string' &&
+                            l.asset.startsWith('img-') &&
+                            Object.hasOwn(p.assets, l.asset))
                     );
                 if (l.asset != null) return false;
                 if (l.kind === 'dialogue' || l.kind === 'note')
@@ -144,16 +164,33 @@ export function valid(p) {
             }),
     );
 }
+export function releaseModels(cache, keep) {
+    for (const [id, item] of cache ?? []) if (item !== keep?.get(id)) item.dispose?.();
+}
 export const src = (p, id) => (art.includes(id) ? '/image/theater/' + id + '.webp' : p.assets[id]);
-export async function loadImages(project) {
+export async function loadImages(project, reuse) {
     if (!valid(project)) throw new Error(labelText('專案格式或容量不符。'));
     const images = new Map();
-    for (const id of [...art, ...Object.keys(project.assets)]) {
-        const im = new Image();
-        im.src = src(project, id);
-        await im.decode();
-        if (im.width > 1600 || im.height > 1600) throw new Error(labelText('圖片尺寸超出限制。'));
-        images.set(id, im);
+    try {
+        for (const id of [...art, ...Object.keys(project.assets)]) {
+            if (reuse?.has(id)) {
+                images.set(id, reuse.get(id));
+                continue;
+            }
+            if (id.startsWith('model-')) {
+                const { loadModel } = await import('./model.mjs');
+                images.set(id, await loadModel(project.assets[id]));
+                continue;
+            }
+            const im = new Image();
+            im.src = src(project, id);
+            await im.decode();
+            if (im.width > 1600 || im.height > 1600) throw new Error(labelText('圖片尺寸超出限制。'));
+            images.set(id, im);
+        }
+    } catch (error) {
+        releaseModels(images, reuse);
+        throw error;
     }
     return images;
 }
@@ -273,7 +310,8 @@ function pixelated(im) {
 }
 function paintLayer(c, l, images, spin) {
     if (!l.visible) return;
-    const im = images.get(l.asset),
+    const resource = images.get(l.asset);
+    const im = l.kind === 'model' ? resource.draw(l.yaw, l.pitch) : resource,
         [w, h] = bounds(l, im),
         scale = l.scale / 100;
     c.save();
@@ -341,7 +379,7 @@ export function render(canvas, s, images, { time = 0, mini = false, spin = 0 } =
     const lastImage = s.layers.findLastIndex((l) => l.asset && l.visible);
     if (lastImage === -1) effects(c, s, time);
     const boxes = s.layers.map((l, i) => {
-        const box = mini && l.kind !== 'background' ? null : paintLayer(c, l, images, spin);
+        const box = mini && !['background', 'model'].includes(l.kind) ? null : paintLayer(c, l, images, spin);
         if (i === lastImage) effects(c, s, time);
         return box;
     });

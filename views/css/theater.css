@@ -578,6 +578,23 @@ dialog p {
     margin: 12px 0;
     border-radius: 10px;
 }
+#openSceneLibrary {
+    margin: 0 16px 12px;
+}
+#scriptHint,
+#libraryStatus {
+    color: var(--muted);
+    font-size: 0.85rem;
+}
+#publishCue,
+#libraryStatus {
+    margin-top: 12px;
+}
+#script select,
+#savedScenes {
+    max-width: 100%;
+    width: 100%;
+}
 #toast {
     position: fixed;
     bottom: 18px;

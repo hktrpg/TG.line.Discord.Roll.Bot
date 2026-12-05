@@ -676,6 +676,8 @@ const ADMIN_STATE_CACHE_MS = Math.max(0, Number.parseInt(process.env.ADMIN_STATE
 let stateTextCache = {};
 let stateTextRefreshing = {};
 
+const { readUserGrowth, userGrowthLines } = require('./runtime/user-growth');
+
 async function computeStateText(locale = i18n.DEFAULT_LOCALE, options = {}) {
 	await i18n.init();
 	const t = i18n.createTranslator(locale);
@@ -728,10 +730,10 @@ async function computeStateText(locale = i18n.DEFAULT_LOCALE, options = {}) {
 			: Promise.resolve(0)
 	);
 
-	const [levelSystemCount, characterCardCount, userCount, oldestRolling, lastMonthDelta, lastYearDelta] = await Promise.all([
+	const [levelSystemCount, characterCardCount, userGrowth, oldestRolling, lastMonthDelta, lastYearDelta] = await Promise.all([
 		countOrZero(schema.trpgLevelSystem, 'countDocuments', { Switch: '1' }),
 		countOrZero(schema.characterCard, 'estimatedDocumentCount'),
-		countOrZero(schema.firstTimeMessage, 'estimatedDocumentCount'),
+		readUserGrowth(schema.firstTimeMessage, hkMonthBounds(hkLm.y, hkLm.m)),
 		oldestRollingPromise,
 		monthlyRollDeltas(hkLm.y, hkLm.m, 'lastMonth', oldestRollingPromise),
 		monthlyRollDeltas(hkLy.y, hkLy.m, 'lastYearSameMonth', oldestRollingPromise)
@@ -809,7 +811,7 @@ async function computeStateText(locale = i18n.DEFAULT_LOCALE, options = {}) {
 		div,
 		t('admin.state_report.level_groups', { count: formatNumber(levelSystemCount) }),
 		t('admin.state_report.character_cards', { count: formatNumber(characterCardCount) }),
-		t('admin.state_report.users', { count: formatNumber(userCount) }),
+		...userGrowthLines(userGrowth, t),
 		divTop,
 		t('admin.state_report.section_rng'),
 		div,

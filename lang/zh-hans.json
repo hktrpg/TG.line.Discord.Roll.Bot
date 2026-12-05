@@ -4185,6 +4185,11 @@
     "fixshard_operation_failed": "❌ 操作失败：{{message}}",
     "invalid_root_command": "无效的系统管理员指令",
     "state_report": {
+      "users_mtd": "本月至今",
+      "users_last_month": "上个完整月",
+      "users_basis": "按平台首次使用记录及创建时间推算（香港时间）",
+      "users_other": "其他",
+      "users_unavailable": "暂无数据",
       "header": "【 📊 HKTRPG · 系统状态报告 】",
       "section_version": "🏷 版本",
       "version_gateway": "Gateway  {{display}}  role=gateway",

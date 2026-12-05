@@ -4184,6 +4184,11 @@
     "fixshard_operation_failed": "❌ Operation failed: {{message}}",
     "invalid_root_command": "Invalid system admin command",
     "state_report": {
+      "users_mtd": "Month to date",
+      "users_last_month": "Previous full month",
+      "users_basis": "Based on first-use records per platform and their creation times (HKT)",
+      "users_other": "Other",
+      "users_unavailable": "Unavailable",
       "header": "【 📊 HKTRPG · System Status 】",
       "section_version": "🏷 Version",
       "version_gateway": "Gateway  {{display}}  role=gateway",

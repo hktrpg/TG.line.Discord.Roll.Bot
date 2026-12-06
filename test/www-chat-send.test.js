@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const server = fs.readFileSync(path.join(__dirname, '../modules/core-www.js'), 'utf8');
+const server = fs.readFileSync(path.join(__dirname, '../www/chat/sockets.js'), 'utf8');
 const start = server.indexOf('socket.on("send", safeSocketHandler');
 const end = server.indexOf('let roomJoinChain = Promise.resolve();', start);
 if (start === -1 || end === -1) throw new Error('send handler not found');

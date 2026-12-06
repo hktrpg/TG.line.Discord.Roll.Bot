@@ -7,6 +7,7 @@ import nPlugin from "eslint-plugin-n";
 export default [
   {
     ignores: [
+      "www/enable/*.js", // Presence-only feature switches; these files are never executed.
       "coverage/**",
       "node_modules/**",
       ".wwebjs_auth/**",

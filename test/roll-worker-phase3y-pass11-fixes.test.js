@@ -169,19 +169,20 @@ describe('Phase 3y L9 .env.copy documents Worker HOST/PORT/JSON/RATE', () => {
 
 describe('Phase 3y I11 WWW Api + /api/local findRollList gate', () => {
 	it('handleApiRequest and /api/local call findRollList before parseRouter', () => {
-		const src = fs.readFileSync(path.join(ROOT, 'modules/core-www.js'), 'utf8');
+		const src = fs.readFileSync(path.join(ROOT, 'www/available/dice-api.js'), 'utf8');
 		const apiIdx = src.indexOf('async function handleApiRequest');
 		expect(apiIdx).toBeGreaterThan(-1);
-		const apiBlock = src.slice(apiIdx, apiIdx + 2200);
+		const apiBlock = src.slice(apiIdx, src.indexOf('function mount(', apiIdx));
 		expect(apiBlock).toMatch(/shouldSkipLocalFindRollList\('Api'\)/);
 		expect(apiBlock).toMatch(/findRollList\(/);
 		const findIdx = apiBlock.indexOf("shouldSkipLocalFindRollList('Api')");
 		const parseIdx = apiBlock.indexOf('parseRouter.parseInput', findIdx);
 		expect(parseIdx).toBeGreaterThan(findIdx);
 
-		const localIdx = src.indexOf("www.get('/api/local'");
+		const localSrc = fs.readFileSync(path.join(ROOT, 'www/chat/commands.js'), 'utf8');
+		const localIdx = localSrc.indexOf("www.get('/api/local'");
 		expect(localIdx).toBeGreaterThan(-1);
-		const localBlock = src.slice(localIdx, localIdx + 1600);
+		const localBlock = localSrc.slice(localIdx, localSrc.indexOf("www.get('/api/dice-commands'", localIdx));
 		expect(localBlock).toMatch(/shouldSkipLocalFindRollList\('Local'\)/);
 		expect(localBlock).toMatch(/findRollList\(/);
 		const localFind = localBlock.indexOf("shouldSkipLocalFindRollList('Local')");

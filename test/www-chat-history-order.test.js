@@ -8,7 +8,7 @@ test.each([
     [{ chatHistoryProtocol: '3' }, 0],
     [{}, 1],
 ])('initial public history respects the client protocol', async (query, expectedQueries) => {
-    const source = fs.readFileSync(path.join(__dirname, '../modules/core-www.js'), 'utf8');
+    const source = fs.readFileSync(path.join(__dirname, '../www/chat/sockets.js'), 'utf8');
     const start = source.indexOf('let roomHistoryGeneration = 0;');
     const end = source.indexOf('socket.on("greet"', start);
     if (start === -1 || end === -1) throw new Error('initial history handler not found');
@@ -24,7 +24,7 @@ test.each([
 });
 
 test('discard an older history query when the same room is joined again', async () => {
-    const source = fs.readFileSync(path.join(__dirname, '../modules/core-www.js'), 'utf8');
+    const source = fs.readFileSync(path.join(__dirname, '../www/chat/sockets.js'), 'utf8');
     const start = source.indexOf('let roomJoinChain = Promise.resolve();');
     const end = source.indexOf("socket.on('disconnect'", start);
     if (start === -1 || end === -1) throw new Error('room join handler not found');
@@ -55,7 +55,7 @@ test('discard an older history query when the same room is joined again', async 
 });
 
 test('leaving a protocol 3 room cancels its pending history and subscription', async () => {
-    const source = fs.readFileSync(path.join(__dirname, '../modules/core-www.js'), 'utf8');
+    const source = fs.readFileSync(path.join(__dirname, '../www/chat/sockets.js'), 'utf8');
     const start = source.indexOf('let roomJoinChain = Promise.resolve();');
     const end = source.indexOf("socket.on('disconnect'", start);
     const handlers = {};
@@ -83,7 +83,7 @@ test('leaving a protocol 3 room cancels its pending history and subscription', a
 });
 
 test('legacy newRoom signature still joins and receives history without a request id', async () => {
-    const source = fs.readFileSync(path.join(__dirname, '../modules/core-www.js'), 'utf8');
+    const source = fs.readFileSync(path.join(__dirname, '../www/chat/sockets.js'), 'utf8');
     const start = source.indexOf('let roomJoinChain = Promise.resolve();');
     const end = source.indexOf("socket.on('disconnect'", start);
     let handler;
@@ -102,7 +102,7 @@ test('legacy newRoom signature still joins and receives history without a reques
 });
 
 test('a rate-limited room join sends failure without joining or querying', async () => {
-    const source = fs.readFileSync(path.join(__dirname, '../modules/core-www.js'), 'utf8');
+    const source = fs.readFileSync(path.join(__dirname, '../www/chat/sockets.js'), 'utf8');
     const start = source.indexOf('let roomJoinChain = Promise.resolve();');
     const end = source.indexOf("socket.on('disconnect'", start);
     let handler;

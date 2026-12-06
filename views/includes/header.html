@@ -32,7 +32,7 @@
     }
 </style>
 <nav class="site-navbar navbar navbar-expand-lg navbar-light bg-light">
-    <a class="navbar-brand" href="/home">
+    <a class="navbar-brand" href="/home" data-www-feature="home">
         <span class="badge badge-pill badge-danger">
             <span id="title"></span>
             <span class="iconify" data-icon="mdi:dice-multiple-outline" data-inline="false"
@@ -47,7 +47,7 @@
     </button>
     <div class="collapse navbar-collapse" id="navbarNavAltMarkup">
         <div class="navbar-nav align-items-lg-center text-nowrap">
-            <a class="nav-item nav-link active" href="/home" data-www-i18n="nav_home">主頁</a>
+            <a class="nav-item nav-link active" href="/home" data-www-feature="home" data-www-i18n="nav_home">主頁</a>
 
             <li class="nav-item dropdown">
                 <a class="nav-link dropdown-toggle" href="#" id="navbarDropdownBots" role="button" data-toggle="dropdown"
@@ -71,11 +71,11 @@
                     擲骰工具
                 </a>
                 <div class="dropdown-menu" aria-labelledby="navbarDropdownRollTools">
-                    <a class="dropdown-item" href="https://rollbot.hktrpg.com/" data-www-i18n="nav_chat_roll">聊天室擲骰</a>
-                    <a class="dropdown-item" href="https://roll.hktrpg.com/" data-www-i18n="nav_mobile_roll">手機簡易擲骰</a>
+                    <a class="dropdown-item" href="https://rollbot.hktrpg.com/" data-www-feature="chat" data-www-i18n="nav_chat_roll">聊天室擲骰</a>
+                    <a class="dropdown-item" href="https://roll.hktrpg.com/" data-www-feature="roll" data-www-i18n="nav_mobile_roll">手機簡易擲骰</a>
                     <div class="dropdown-divider"></div>
-                    <a class="dropdown-item" href="/theater" data-www-i18n="theater_nav_title">劇場工作室</a>
-                    <a class="dropdown-item" href="https://signal.hktrpg.com/">Signal to Noise</a>
+                    <a class="dropdown-item" href="/theater" data-www-feature="theater" data-www-i18n="theater_nav_title">劇場工作室</a>
+                    <a class="dropdown-item" href="https://signal.hktrpg.com/" data-www-feature="signal">Signal to Noise</a>
                 </div>
             </li>
 
@@ -85,10 +85,10 @@
                     角色卡
                 </a>
                 <div class="dropdown-menu" aria-labelledby="navbarDropdownCards">
-                    <a class="dropdown-item" href="https://player.hktrpg.com/" data-www-i18n="nav_player_png">喜好卡 PNG</a>
-                    <a class="dropdown-item" href="https://character.hktrpg.com/" data-www-i18n="nav_character_png">角色卡 PNG</a>
-                    <a class="dropdown-item" href="https://card.hktrpg.com/" data-www-i18n="nav_private_card">私人角色卡</a>
-                    <a class="dropdown-item" href="https://publiccard.hktrpg.com/" data-www-i18n="nav_public_card">公開角色卡</a>
+                    <a class="dropdown-item" href="https://player.hktrpg.com/" data-www-feature="player" data-www-i18n="nav_player_png">喜好卡 PNG</a>
+                    <a class="dropdown-item" href="https://character.hktrpg.com/" data-www-feature="character" data-www-i18n="nav_character_png">角色卡 PNG</a>
+                    <a class="dropdown-item" href="https://card.hktrpg.com/" data-www-feature="card" data-www-i18n="nav_private_card">私人角色卡</a>
+                    <a class="dropdown-item" href="https://publiccard.hktrpg.com/" data-www-feature="publiccard" data-www-i18n="nav_public_card">公開角色卡</a>
                 </div>
             </li>
 
@@ -104,11 +104,11 @@
                     <div class="dropdown-divider"></div>
                     <a class="dropdown-item" href="https://www.hktrpg.com/wiki/index.php/%E9%A6%96%E9%A0%81" data-www-i18n="nav_wiki">TRPG 百科</a>
                     <a class="dropdown-item" href="https://hktrpg.github.io/TG.line.Discord.Roll.Bot/PORTFOLIOP" data-www-i18n="nav_portfolio">HKTRPG 作品集</a>
-                    <a class="dropdown-item" href="https://bus.hktrpg.com/" data-www-i18n="nav_bus">搵巴士</a>
+                    <a class="dropdown-item" href="https://bus.hktrpg.com/" data-www-feature="busstop" data-www-i18n="nav_bus">搵巴士</a>
                     <div class="dropdown-divider"></div>
                     <h6 class="dropdown-header" data-www-i18n="nav_subscribe_header">訂閱</h6>
                     <a class="dropdown-item" href="https://www.patreon.com/HKTRPG" data-www-i18n="nav_patreon_sub">Patreon 訂閱</a>
-                    <a class="dropdown-item" href="https://patreon.hktrpg.com" data-www-i18n="nav_patreon_admin">Patreon 管理</a>
+                    <a class="dropdown-item" href="https://patreon.hktrpg.com" data-www-feature="patreon" data-www-i18n="nav_patreon_admin">Patreon 管理</a>
                 </div>
             </li>
 

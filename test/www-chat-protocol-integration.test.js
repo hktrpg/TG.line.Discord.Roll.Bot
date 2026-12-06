@@ -4,7 +4,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 test('versioned room join connects the real client handler to the real server handler', async () => {
-    const serverSource = fs.readFileSync(path.join(__dirname, '../modules/core-www.js'), 'utf8');
+    const serverSource = fs.readFileSync(path.join(__dirname, '../www/chat/sockets.js'), 'utf8');
     const start = serverSource.indexOf('let roomJoinChain = Promise.resolve();');
     const end = serverSource.indexOf("socket.on('disconnect'", start);
     const html = fs.readFileSync(path.join(__dirname, '../views/index.html'), 'utf8');
@@ -50,13 +50,10 @@ test('versioned room join connects the real client handler to the real server ha
     expect(state.readyRoom).toBe(room);
     expect(server.rooms.has('chat-live:' + room)).toBe(true);
     state.isHistoryLoading = true;
-    const emitStart = serverSource.indexOf('const reservedSocketEvents =');
-    const emitEnd = serverSource.indexOf('records.on("new_message"', emitStart);
     const io = { to: target => ({ emit: (event, ...args) => {
         if (server.rooms.has(target)) server.emit(event, ...args);
     } }) };
-    const emit = new vm.Script(serverSource.slice(emitStart, emitEnd) + 'emitChatMessage').runInNewContext();
-    emit(io, room, roomMessage);
+    require('../www/chat/broadcast').emitChatMessage(io, room, roomMessage);
     expect(state.pendingLive).toEqual([roomMessage]);
     await timers.shift()();
     await Promise.all(rendering);

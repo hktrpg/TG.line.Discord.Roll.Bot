@@ -5,7 +5,7 @@ const path = require('node:path');
 
 describe('core-www auth and cardtest routes', () => {
     const src = fs.readFileSync(
-        path.join(__dirname, '../modules/core-www.js'),
+        path.join(__dirname, '../www/cards/private-socket.js'),
         'utf8'
     );
 
@@ -17,7 +17,8 @@ describe('core-www auth and cardtest routes', () => {
     });
 
     test('/cardtest is gated by WWW_CARDTEST', () => {
-        expect(src).toMatch(/cardtestEnabled\s*=\s*isEnvEnabled\('WWW_CARDTEST'\)/);
-        expect(src).toMatch(/if\s*\(!cardtestEnabled\)/);
+        const route = fs.readFileSync(path.join(__dirname, '../www/available/card.js'), 'utf8');
+        expect(route).toMatch(/cardtestEnabled\s*=\s*isEnvEnabled\('WWW_CARDTEST'\)/);
+        expect(route).toMatch(/if\s*\(!cardtestEnabled\)/);
     });
 });

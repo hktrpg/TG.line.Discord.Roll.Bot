@@ -164,7 +164,7 @@ describe('Phase 3v WWW findRollList gate', () => {
 		const fs = require('node:fs');
 		const path = require('node:path');
 		const src = fs.readFileSync(
-			path.join(__dirname, '../modules/core-www.js'),
+			path.join(__dirname, '../www/chat/messages.js'),
 			'utf8'
 		);
 		expect(src).toMatch(/shouldSkipLocalFindRollList\('WWW'\)/);

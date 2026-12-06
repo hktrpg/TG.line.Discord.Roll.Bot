@@ -1083,7 +1083,7 @@ async function main() {
 			require('../modules/roll-worker/client');
 
 			assert(parseRouter.shouldSkipLocalFindRollList('WWW') === false, 'WWW never skips findRollList');
-			const wwwSrc = fs.readFileSync(path.join(ROOT, 'modules/core-www.js'), 'utf8');
+			const wwwSrc = fs.readFileSync(path.join(ROOT, 'www/chat/messages.js'), 'utf8');
 			assert(/shouldSkipLocalFindRollList\('WWW'\)/.test(wwwSrc), 'WWW chat gates findRollList');
 			const handlerIdx = wwwSrc.indexOf('records.on("new_message"');
 			const gateIdx = wwwSrc.indexOf("shouldSkipLocalFindRollList('WWW')", handlerIdx);
@@ -1351,8 +1351,9 @@ async function main() {
 			assert(afterHelp.parseCount === beforeHelp.parseCount + 1, '.ai help parseCount++', { beforeHelp, afterHelp });
 
 			// Source contracts for Pass 9 writers / Discord wiring
-			const wwwSrc = fs.readFileSync(path.join(ROOT, 'modules/core-www.js'), 'utf8');
-			assert(/no local retry/.test(wwwSrc), 'WWW character-action fail-closed');
+			const characterSrc = fs.readFileSync(path.join(ROOT, 'modules/www/character-action-router.js'), 'utf8');
+			const remotePath = characterSrc.slice(characterSrc.indexOf('return await worker.characterAction(params)'));
+			assert(remotePath.includes('busyReply(locale)') && !remotePath.includes('runCharacterAction('), 'WWW character-action fail-closed');
 			const analyticsSrc = fs.readFileSync(path.join(ROOT, 'modules/analytics.js'), 'utf8');
 			assert(/result\.statue\s*=\s*tempEXPUP\?\.status/.test(analyticsSrc), 'statue←status');
 			const botSrc9 = fs.readFileSync(path.join(ROOT, 'modules/discord/bot.js'), 'utf8');
@@ -1420,9 +1421,10 @@ async function main() {
 			const health = await waitForHealth();
 			assert(typeof health.rateLimitedCount === 'number', 'health exposes rateLimitedCount', health);
 
-			const wwwSrc11 = fs.readFileSync(path.join(ROOT, 'modules/core-www.js'), 'utf8');
+			const wwwSrc11 = fs.readFileSync(path.join(ROOT, 'www/available/dice-api.js'), 'utf8');
 			assert(/shouldSkipLocalFindRollList\('Api'\)/.test(wwwSrc11), 'Api findRollList gate');
-			assert(/shouldSkipLocalFindRollList\('Local'\)/.test(wwwSrc11), 'Local findRollList gate');
+			const localSrc = fs.readFileSync(path.join(ROOT, 'www/chat/commands.js'), 'utf8');
+			assert(/shouldSkipLocalFindRollList\('Local'\)/.test(localSrc), 'Local findRollList gate');
 			const botSrc11 = fs.readFileSync(path.join(ROOT, 'modules/discord/bot.js'), 'utf8');
 			assert(/member\?\.displayName/.test(botSrc11), 'Discord displaynameDiscord from displayName');
 			const levelSrc = fs.readFileSync(path.join(ROOT, 'modules/chat/level.js'), 'utf8');

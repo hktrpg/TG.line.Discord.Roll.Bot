@@ -188,6 +188,13 @@ test('empty configuration leaves shared URLs and the LINE raw body available', a
             expect(await statusOf(prefix + asset)).toBe(200);
         }
     }
+    for (const asset of ['/css/theater.css', '/scripts/theater/scene.mjs', '/includes/header.html', '/common/www-i18n.js']) {
+        const nested = '/' + asset.split('/')[1] + asset;
+        const direct = await request(asset);
+        const room = await request(nested);
+        expect(room.status).toBe(200);
+        expect(room.body).toBe(direct.body);
+    }
     expect(await statusOf('/api/www-i18n?lang=en')).toBe(200);
     const body = '{  "events": [] }';
     expect(await bodyOf('/', { method: 'POST', headers: { 'x-line-signature': 'fixture', 'content-type': 'application/json' }, body })).toBe(body);

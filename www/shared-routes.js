@@ -62,13 +62,22 @@ function mountSharedRoutes(www, disabled) {
         });
     }
 
-    // Preserve relative asset URLs used by legacy room and card pages.
-    for (const directory of ['css', 'includes', 'scripts', 'common']) {
-        www.use(['/' + directory, '/:path/' + directory], async (req, res, next) => {
+    // Mount each alias separately. A room can itself be called 'css' or 'scripts';
+    // the nested mount must get the first chance to serve that room's asset.
+    function mountStatic(route, directory) {
+        www.use(route, async (req, res, next) => {
             if (await checkRateLimit('api', req.ip)) return res.status(429).end();
             next();
         }, express.static(path.join(process.cwd(), 'views', directory)));
     }
+    mountStatic('/:path/css/', 'css');
+    mountStatic('/css/', 'css');
+    mountStatic('/:path/includes/', 'includes');
+    mountStatic('/:path/scripts/', 'scripts');
+    mountStatic('/includes/', 'includes');
+    mountStatic('/scripts/', 'scripts');
+    mountStatic('/:path/common/', 'common');
+    mountStatic('/common/', 'common');
 }
 
 module.exports = { mountSharedRoutes };

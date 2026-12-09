@@ -93,3 +93,43 @@ assert.ok(!valid(saved));
 saved.scenes[0].layers.at(-1).pitch = 0;
 delete saved.assets[id];
 assert.ok(!valid(saved));
+
+const styled = example();
+const first = styled.scenes[0];
+Object.assign(first, {
+    ratio: '9:16',
+    titleStyle: 'neon',
+    titlePosition: 'top-right',
+    titleColor: '#8caafe',
+});
+first.layers.push(
+    layer('dice', {
+        style: 1,
+        display: 'physical',
+        dice: [{ value: 3, sides: 6 }],
+        text: '3',
+        showText: false,
+        showBackground: false,
+        showTitle: false,
+        rotation: 90,
+        skew: 12,
+        warp: -16,
+        flipY: true,
+    }),
+);
+assert.ok(valid(styled));
+const die = first.layers.at(-1);
+for (const [key, value] of Object.entries({
+    secret: true,
+    skew: 90,
+    warp: Infinity,
+    blend: 'invalid',
+    locked: 1,
+})) {
+    const copy = structuredClone(styled);
+    copy.scenes[0].layers.at(-1)[key] = value;
+    assert.ok(!valid(copy), key);
+}
+assert.equal(die.dice[0].value, 3);
+first.ratio = '3:0';
+assert.ok(!valid(styled));

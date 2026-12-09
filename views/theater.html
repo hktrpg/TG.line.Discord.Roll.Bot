@@ -8,7 +8,14 @@
         <title>劇場工作室 · HKTRPG</title>
         <link rel="stylesheet" href="/css/theater.css" />
         <script src="/common/www-locale-head.js"></script>
-        <script type="importmap">{"imports":{"three":"/theater-vendor/build/three.module.js","three/addons/":"/theater-vendor/examples/jsm/"}}</script>
+        <script type="importmap">
+            {
+                "imports": {
+                    "three": "/theater-vendor/build/three.module.js",
+                    "three/addons/": "/theater-vendor/examples/jsm/"
+                }
+            }
+        </script>
         <script type="module" src="/scripts/theater/studio.mjs"></script>
     </head>
     <body>
@@ -17,7 +24,8 @@
                 <i data-i="stack"></i><a href="/">HKTRPG</a><b></b><strong>劇場工作室</strong>
             </div>
             <span class="save" id="saved"><i data-i="check"></i><span>載入中</span></span
-            ><button id="projects"><i data-i="folder"></i>專案</button>
+            ><button id="account" hidden>登入</button>
+            <button id="projects"><i data-i="folder"></i>專案</button>
         </header>
         <main id="studio" hidden>
             <div class="pagehead">
@@ -61,20 +69,24 @@
                             >
                                 <i data-i="redo"></i>
                             </button>
-                            <span class="ratio">16:9</span
-                            ><button class="icon bare" id="expand" aria-label="放大舞台">
+                            <select class="ratio" id="ratio" aria-label="畫面比例"></select>
+                            <button class="icon bare" id="expand" aria-label="放大舞台">
                                 <i data-i="expand"></i>
                             </button>
                         </div>
                         <div id="surface">
-                            <canvas
-                                id="stage"
-                                width="1280"
-                                height="720"
-                                role="img"
-                                aria-label="劇場畫面"
-                            ></canvas>
+                            <div id="stageFrame">
+                                <canvas
+                                    id="stage"
+                                    width="1280"
+                                    height="720"
+                                    role="img"
+                                    aria-label="劇場畫面"
+                                ></canvas>
+                                <canvas id="overlay" aria-hidden="true"></canvas>
+                            </div>
                         </div>
+                        <div id="toolStrip" hidden></div>
                         <div class="transport">
                             <span class="state" id="playState">編輯模式</span>
                             <div class="controls">
@@ -140,6 +152,22 @@
                         <div id="properties"></div>
                     </div>
                     <div id="effects" class="tab" hidden>
+                        <section id="titleControls">
+                            <div class="sectionhead">
+                                <h3>場景名稱</h3>
+                                <button id="sceneName" class="bare">重新命名</button>
+                            </div>
+                            <div class="cols">
+                                <label>樣式<select id="titleStyle"></select></label>
+                                <label>位置<select id="titlePosition"></select></label>
+                            </div>
+                            <div class="cols">
+                                <label>字體大小<input id="titleSize" type="range" min="16" max="42" /></label>
+                                <label>文字顏色<input id="titleColor" type="color" value="#ffffff" /></label>
+                                <button class="bare" id="resetColor">預設顏色</button>
+                            </div>
+                        </section>
+                        <hr />
                         <h3>舞台氣氛</h3>
                         <label
                             >粒子特效<select id="particle">
@@ -184,6 +212,9 @@
                             </div>
                             <label id="systemsLabel" hidden>遊戲系統<select id="systems"></select></label
                             ><label id="commandLabel" hidden>指令<input id="command" maxlength="80" /></label>
+                            <label class="tick private"
+                                ><input type="checkbox" id="secretRoll" />暗骰 · 僅 GM 可見</label
+                            >
                             <button class="primary wide" id="roll"><i data-i="dice"></i>擲骰</button>
                         </form>
                         <div id="result" aria-live="polite"></div>
@@ -194,6 +225,18 @@
                                 <option value="text">文字</option>
                             </select></label
                         >
+                        <div class="checks">
+                            <label class="tick"><input type="checkbox" id="diceOnly" />只顯示骰子</label>
+                            <label class="tick"
+                                ><input type="checkbox" id="showBackground" checked />顯示背景</label
+                            >
+                            <label class="tick"
+                                ><input type="checkbox" id="showTitle" checked />顯示標題</label
+                            >
+                            <label class="tick"
+                                ><input type="checkbox" id="showText" checked />顯示結果文字</label
+                            >
+                        </div>
                         <h3>骰子材質</h3>
                         <div id="materials"></div>
                     </div>
@@ -210,6 +253,50 @@
                 ><button id="nextFrame">下一幕</button><button class="primary" id="live">跟隨 GM</button>
             </div>
         </main>
+        <dialog id="accountDialog">
+            <header>
+                <h2>角色卡帳戶</h2>
+                <button class="icon bare" data-close aria-label="關閉"><i data-i="close"></i></button>
+            </header>
+            <fieldset id="accountActions">
+                <div id="guestPanel">
+                    <p>訪客可在本機編輯。登入後可儲存專案、查看近期紀錄及選用角色卡頻道。</p>
+                    <button class="wide" id="reuseCard" hidden>使用目前的 /card 登入</button>
+                    <form id="loginForm">
+                        <label
+                            >帳戶名稱<input id="loginName" autocomplete="username" required maxlength="50"
+                        /></label>
+                        <label
+                            >密碼<input
+                                id="loginPassword"
+                                type="password"
+                                autocomplete="current-password"
+                                required
+                                maxlength="100"
+                        /></label>
+                        <div class="actions">
+                            <button class="primary" type="submit">登入</button>
+                            <button type="button" data-close>繼續以訪客使用</button>
+                        </div>
+                    </form>
+                </div>
+                <div id="profilePanel" hidden>
+                    <div class="sectionhead">
+                        <strong id="accountName"></strong><button id="signOut">登出劇場</button>
+                    </div>
+                    <label>雲端專案<select id="cloudSlot"></select></label>
+                    <div class="actions">
+                        <button id="saveCloud" class="primary">儲存目前專案</button>
+                        <button id="loadCloud">開啟存檔</button>
+                    </div>
+                    <p>存檔包含劇本、隱藏圖層及素材，每個上限 12 MiB。</p>
+                    <hr />
+                    <h3>近期紀錄</h3>
+                    <ol id="recentActivity"></ol>
+                </div>
+            </fieldset>
+            <output id="accountStatus" role="status"></output>
+        </dialog>
         <dialog id="menu">
             <header>
                 <h2 id="menuTitle"></h2>
@@ -238,6 +325,7 @@
             <hr />
             <details id="channels">
                 <summary>傳送圖片到頻道</summary>
+                <p>登入後可直接選擇已登記並開放擲骰的 /card 頻道。</p>
                 <p>
                     在 Telegram、Discord、LINE 或 WhatsApp 群組由管理員輸入配對指令。LINE 和 WhatsApp
                     需指定操作員。

@@ -21,12 +21,6 @@ beforeAll(async () => {
         .createConnection(mongo.getUri(), { runtimeAdapters: { os: require('node:os') } })
         .asPromise();
     db = connection.db;
-    const app = express();
-    mountTheater(app, () => db);
-    await new Promise((resolve) => {
-        server = app.listen(0, '127.0.0.1', resolve);
-    });
-    base = 'http://127.0.0.1:' + server.address().port + '/api/theater/';
     shot = await sharp({ create: { width: 1280, height: 720, channels: 3, background: '#813457' } })
         .jpeg()
         .toBuffer();
@@ -34,9 +28,20 @@ beforeAll(async () => {
 afterAll(async () => {
     if (original === undefined) delete process.env.THEATER_CHANNELS_ENABLED;
     else process.env.THEATER_CHANNELS_ENABLED = original;
-    if (server) await new Promise((resolve) => server.close(resolve));
     await connection?.close();
     await mongo?.stop();
+});
+// Each case exercises the real per-router limits without consuming another case's quota.
+beforeEach(async () => {
+    const app = express();
+    mountTheater(app, () => db);
+    await new Promise((resolve) => {
+        server = app.listen(0, '127.0.0.1', resolve);
+    });
+    base = 'http://127.0.0.1:' + server.address().port + '/api/theater/';
+});
+afterEach(async () => {
+    if (server) await new Promise((resolve) => server.close(resolve));
 });
 function post(path, owner, body) {
     return fetch(base + path, {
@@ -237,4 +242,113 @@ test('Telegram forum topics are separate destinations', async () => {
     expect(await status(post(room + '/send/' + target + '/' + randomUUID(), key, shot))).toBe(202);
     await dispatch(db, 'Telegram', (a, b) => sendImage(a, b, req));
     expect(req.mock.calls[0][1].body.get('message_thread_id')).toBe('42');
+});
+
+function accountRequest(path, token, body) {
+    return fetch(base + path, {
+        method: body ? 'POST' : 'GET',
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: body && JSON.stringify(body),
+    });
+}
+async function createCardUser(name, channel = []) {
+    const security = require('../utils/security');
+    const password = randomUUID();
+    const { insertedId } = await db.collection('accountpws').insertOne({
+        userName: name,
+        password: await security.hashPassword(password),
+        channel,
+    });
+    return {
+        password,
+        token: security.generateToken({ id: String(insertedId), userName: name }),
+    };
+}
+test('card sign-in, scoped history, bounded project slots and concurrent edits', async () => {
+    const user = await createCardUser('stage-owner');
+    const other = await createCardUser('stage-visitor');
+    const login = (userPassword) => accountRequest('login', '', { userName: 'Stage-Owner', userPassword });
+    expect(await status(login('wrong-password'))).toBe(401);
+    const { token } = await json(login(user.password));
+    expect(require('../utils/security').validateJWTAuth({ token, userName: 'stage-owner' }).valid).toBe(true);
+    expect(await status(read('account', ''))).toBe(401);
+    const record = { kind: 'roll', text: '1D6 → 3' };
+    expect(await status(accountRequest('account/history', token, { ...record, secret: true }))).toBe(400);
+    expect(await status(accountRequest('account/history', token, record))).toBe(200);
+    const project = { version: 1, name: 'Stage', scenes: [{ name: 'Intro' }] };
+    const path = 'account/projects/1';
+    const save = (version) => accountRequest(path + '?version=' + version, token, project);
+    expect(await status(save(0))).toBe(200);
+    expect(await status(save(0))).toBe(409);
+    const results = await Promise.all([status(save(1)), status(save(1))]);
+    expect(results.sort()).toEqual([200, 409]);
+    expect(await json(read(path, user.token))).toEqual(project);
+    expect(await status(read(path, other.token))).toBe(404);
+    expect(await status(accountRequest('account/projects/6?version=0', token, project))).toBe(400);
+    expect(await json(read('account', other.token))).toMatchObject({ projects: [], history: [] });
+    const profile = await json(read('account', user.token));
+    expect(profile.history).toMatchObject([record]);
+    expect(profile.projects).toMatchObject([{ name: 'Stage', version: 2 }]);
+    expect(profile).not.toHaveProperty('password');
+}, 20_000);
+
+test('card delivery requires a matching registration and consent at enqueue and dispatch', async () => {
+    const channel = {
+        _id: new mongoose.Types.ObjectId(),
+        id: '123456',
+        botname: 'Discord',
+        titleName: 'Stage',
+    };
+    const user = await createCardUser('stage-gm', [channel]);
+    const { room, key } = await open();
+    const target = 'card-' + channel._id;
+    const send = (token) =>
+        fetch(base + room + '/send/' + target + '/' + randomUUID(), {
+            method: 'POST',
+            headers: { Authorization: 'Bearer ' + key, 'X-Card-Token': token, 'Content-Type': 'image/jpeg' },
+            body: shot,
+        });
+    expect(await status(send(user.token))).toBe(403);
+    const allow = { id: channel.id, botname: channel.botname };
+    await db.collection('allowrollings').insertOne({ ...allow });
+    expect(await status(send(''))).toBe(401);
+    const other = await createCardUser('stage-guest');
+    expect(await status(send(other.token))).toBe(403);
+    const profile = await json(read('account', user.token));
+    expect(profile.targets).toMatchObject([{ key: target, platform: 'Discord' }]);
+    expect(await status(send(user.token))).toBe(202);
+    const deliver = jest.fn();
+    await db.collection('allowrollings').deleteOne(allow);
+    await dispatch(db, 'Discord', deliver);
+    expect(deliver).not.toHaveBeenCalled();
+    await db.collection('allowrollings').insertOne({ ...allow });
+    expect(await status(send(user.token))).toBe(202);
+    await dispatch(db, 'Discord', deliver);
+    expect(deliver).toHaveBeenCalledWith(expect.objectContaining({ channel: channel.id }), expect.anything());
+    expect(await status(send(user.token))).toBe(202);
+    await db.collection('accountpws').updateOne({ userName: 'stage-gm' }, { $set: { channel: [] } });
+    await dispatch(db, 'Discord', deliver);
+    expect(deliver).toHaveBeenCalledTimes(1);
+}, 15_000);
+
+test('all studio aspect ratios publish at native dimensions and unknown sizes are rejected', async () => {
+    const { room, key } = await open();
+    let revision = 0;
+    for (const [width, height] of Object.values(require('../views/scripts/theater/formats.json'))) {
+        const image = await sharp(shot).resize(width, height).jpeg().toBuffer();
+        const response = await post(room + '/publish?revision=' + revision, key, image);
+        expect(response.status).toBe(200);
+        const frame = await response.json();
+        revision = frame.revision;
+        const picture = await read(room + '/frames/' + frame.id);
+        const info = await sharp(Buffer.from(await picture.arrayBuffer())).metadata();
+        expect([info.width, info.height]).toEqual([width, height]);
+    }
+    const wrong = await sharp(shot).resize(512, 512).jpeg().toBuffer();
+    expect(await status(post(room + '/publish?revision=' + revision, key, wrong))).toBe(422);
+});
+test('physical dice can also be rolled privately', async () => {
+    expect(await roll({ engine: 'physical', sides: 20, count: 1, secret: true })).toMatchObject({
+        secret: true,
+    });
 });

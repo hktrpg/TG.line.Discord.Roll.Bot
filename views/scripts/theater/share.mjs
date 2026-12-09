@@ -4,10 +4,8 @@ import { blob } from './scene.mjs';
 const prefix = 'theater/rooms';
 const store = 'hktrpg-theater-room-1';
 
-export function initShare(getScene, renderStill) {
+export function initShare(getScene, renderStill, account) {
     const baseFrame = document.createElement('canvas');
-    baseFrame.width = 1280;
-    baseFrame.height = 720;
     let room,
         revision,
         captured,
@@ -36,7 +34,7 @@ export function initShare(getScene, renderStill) {
     const owner = (url, opts = {}) =>
         api(prefix + '/' + room.id + '/' + url, {
             ...opts,
-            headers: { Authorization: 'Bearer ' + room.key },
+            headers: { ...opts.headers, Authorization: 'Bearer ' + room.key },
         });
     async function ensure() {
         if (!room || Date.parse(room.expires) <= Date.now()) {
@@ -66,7 +64,7 @@ export function initShare(getScene, renderStill) {
         }
         captured = getScene();
         renderStill(baseFrame, { ...captured, particle: 'none' });
-        $('snapshot').getContext('2d').drawImage($('stage'), 0, 0);
+        renderStill($('snapshot'), captured);
         $('channels').open = false;
         $('pairCode').hidden = true;
         if (room && Date.parse(room.expires) <= Date.now()) {
@@ -93,11 +91,13 @@ export function initShare(getScene, renderStill) {
         });
     });
     async function publishFrame() {
+        const user = account.token;
         await ensure();
         const { name, seconds, particle, transition } = captured;
         const params = new URLSearchParams({ revision, name, seconds, particle, transition });
         const result = await owner('publish?' + params, post(await blob(baseFrame)));
         revision = result.revision;
+        account.record('publish', name, user);
         return labelText('已發佈第 ') + revision + labelText(' 幕。');
     }
     $('publish').addEventListener('click', () => task(async () => say(await publishFrame())));
@@ -130,9 +130,12 @@ export function initShare(getScene, renderStill) {
     async function targets() {
         const selected = $('target').value;
         $('target').replaceChildren(new Option(labelText('請選擇頻道'), ''));
-        if (!room) return;
-        const list = await owner('targets');
-        for (const t of list) $('target').add(new Option(t.platform + ' · ' + t.label, t.key));
+        const [registered, paired] = await Promise.all([account.targets(), room ? owner('targets') : []]);
+        const list = [...registered, ...paired];
+        for (const t of list) {
+            const source = t.key.startsWith('card-') ? '/card' : labelText('劇場配對');
+            $('target').add(new Option(source + ' · ' + t.platform + ' · ' + t.label, t.key));
+        }
         if (list.some((t) => t.key === selected)) $('target').value = selected;
     }
     $('channels').addEventListener('toggle', () => {
@@ -156,11 +159,16 @@ export function initShare(getScene, renderStill) {
     $('send').addEventListener('click', () =>
         task(async () => {
             if (!pending) {
+                const target = $('target').value;
+                const user = account.token;
+                if (!target || (target.startsWith('card-') && !user)) return;
+                await ensure();
                 const image = await blob($('snapshot'));
-                pending = crypto.randomUUID();
+                pending = { id: crypto.randomUUID(), user, label: $('target').selectedOptions[0].text };
                 say(labelText('正在提交…'));
                 try {
-                    await owner('send/' + $('target').value + '/' + pending, post(image));
+                    const headers = target.startsWith('card-') ? { 'X-Card-Token': user } : {};
+                    await owner('send/' + target + '/' + pending.id, { ...post(image), headers });
                 } catch (error) {
                     if (error.status && error.status < 500) pending = null;
                     throw error;
@@ -171,7 +179,7 @@ export function initShare(getScene, renderStill) {
                 await wait(1800);
                 let data;
                 try {
-                    data = await owner('status/' + pending);
+                    data = await owner('status/' + pending.id);
                 } catch (error) {
                     if (error.status === 404) {
                         pending = null;
@@ -181,6 +189,7 @@ export function initShare(getScene, renderStill) {
                     throw error;
                 }
                 if (['sent', 'failed', 'unknown'].includes(data.state)) {
+                    if (data.state === 'sent') account.record('send', pending.label, pending.user);
                     sent = data.state !== 'failed';
                     pending = null;
                     say(labelText(data.reason));

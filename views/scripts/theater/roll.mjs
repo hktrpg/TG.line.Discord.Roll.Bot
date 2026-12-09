@@ -3,12 +3,35 @@ import { materials, drawDie } from './dice.mjs';
 import { layer } from './scene.mjs';
 import { $, api, button, node, run, reduced, download } from './ui.mjs';
 
-export function initRoll({ add, selected, scene, beforeChange, change }) {
+export const diceFlags = { showBackground: '顯示背景', showTitle: '顯示標題', showText: '顯示結果文字' };
+export const diceOnly = { display: 'physical', showBackground: false, showTitle: false, showText: false };
+
+export function initRoll({ add, selected, scene, beforeChange, change, account }) {
     let result = null,
         style = 0,
         display = 'physical',
         anim = 0,
         busy = false;
+    const flags = {};
+    function sync() {
+        $('display').value = display;
+        for (const key of Object.keys(diceFlags)) $(key).checked = flags[key] !== false;
+        $('showText').disabled = display === 'text';
+        $('diceOnly').checked =
+            display === 'physical' && Object.keys(diceFlags).every((key) => flags[key] === false);
+    }
+    for (const key of Object.keys(diceFlags)) {
+        $(key).addEventListener('change', () => {
+            flags[key] = $(key).checked;
+            apply();
+        });
+    }
+    $('diceOnly').addEventListener('change', () => {
+        display = 'physical';
+        for (const key of Object.keys(diceFlags)) flags[key] = !$('diceOnly').checked;
+        apply();
+    });
+    sync();
     for (let i = 2; i <= 100; i++) $('sides').add(new Option('D' + i, i));
     $('sides').value = 20;
     async function engine() {
@@ -58,7 +81,8 @@ export function initRoll({ add, selected, scene, beforeChange, change }) {
             }
             tick();
         }
-        $('result').append(node('div', result.text));
+        if (result.secret || result.dice.length === 0 || display === 'text' || flags.showText !== false)
+            $('result').append(node('div', result.text));
         if (result.dice.length === 0) $('result').append(node('small', labelText('此判定以文字呈現。')));
     }
     function gallery() {
@@ -88,9 +112,11 @@ export function initRoll({ add, selected, scene, beforeChange, change }) {
     }
     function apply() {
         const l = selected();
-        if (l?.kind === 'dice' && (l.style !== style || l.display !== display)) {
+        sync();
+        const next = { style, display, ...flags };
+        if (l?.kind === 'dice' && !l.locked && Object.keys(next).some((key) => l[key] !== next[key])) {
             beforeChange();
-            Object.assign(l, { style, display });
+            Object.assign(l, next);
             change();
         }
         gallery();
@@ -123,6 +149,7 @@ export function initRoll({ add, selected, scene, beforeChange, change }) {
     $('sides').addEventListener('change', gallery);
     $('display').addEventListener('change', () => {
         display = $('display').value;
+        if (display === 'text') flags.showText = true;
         apply();
     });
     $('rollForm').addEventListener(
@@ -131,6 +158,8 @@ export function initRoll({ add, selected, scene, beforeChange, change }) {
             e.preventDefault();
             if (busy) return;
             const origin = scene();
+            const secret = $('secretRoll').checked;
+            const user = account.token;
             busy = true;
             $('roll').disabled = true;
             result = null;
@@ -151,6 +180,7 @@ export function initRoll({ add, selected, scene, beforeChange, change }) {
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
                             engine: kind,
+                            secret,
                             system: $('systems').value,
                             command,
                             sides: Number($('sides').value),
@@ -173,7 +203,8 @@ export function initRoll({ add, selected, scene, beforeChange, change }) {
                 )
                     data.dice = [];
                 if (origin !== scene()) return;
-                result = data;
+                result = { ...data, secret: secret || data.secret };
+                if (!result.secret) account.record('roll', result.text, user);
                 preview(true);
             } finally {
                 busy = false;
@@ -185,7 +216,7 @@ export function initRoll({ add, selected, scene, beforeChange, change }) {
         'click',
         run(() => {
             if (!result || result.secret) return;
-            add(layer('dice', { text: result.text, dice: result.dice, style, display }));
+            add(layer('dice', { text: result.text, dice: result.dice, style, display, ...flags }));
         }),
     );
     gallery();
@@ -198,7 +229,8 @@ export function initRoll({ add, selected, scene, beforeChange, change }) {
         if (l?.kind === 'dice') {
             style = l.style;
             display = l.display;
-            $('display').value = display;
+            for (const key of Object.keys(diceFlags)) flags[key] = l[key] !== false;
+            sync();
             gallery();
             preview();
         }

@@ -246,7 +246,7 @@ h3 {
     width: 100%;
     height: auto;
     display: block;
-    aspect-ratio: 16/9;
+    margin-inline: auto;
 }
 #stage {
     touch-action: none;
@@ -321,7 +321,7 @@ h3 {
     display: block;
     width: 100%;
     height: 66px;
-    object-fit: cover;
+    object-fit: contain;
     border-radius: 4px;
     background: #12101a;
 }
@@ -694,5 +694,195 @@ html {
     }
     #projects {
         padding: 5px 9px;
+    }
+}
+
+#stageFrame {
+    position: relative;
+    width: min(100%, calc(64vh * var(--aspect, 1.7778)));
+    margin-inline: auto;
+}
+#overlay {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+#snapshot, #audienceStage {
+    width: auto;
+    max-width: 100%;
+    max-height: 64vh;
+    margin-inline: auto;
+}
+#snapshot {
+    max-height: 41vh;
+}
+#ratio {
+    width: auto;
+    min-height: 27px;
+    margin: 0;
+    padding-inline: 7px;
+    font-size: 12px;
+}
+#toolStrip, #toolStrip label {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin: 0;
+    font-size: 13px;
+}
+#toolStrip {
+    padding: 9px;
+    background: var(--inset);
+    border-bottom: 1px solid var(--border);
+}
+#toolStrip input {
+    width: 120px;
+    margin: 0;
+}
+#toolStrip output {
+    min-width: 3ch;
+}
+#toolStrip input[type='color'], #titleColor {
+    height: 30px;
+    padding: 2px;
+}
+#selectionColor {
+    max-width: 38px;
+}
+.quickMenu {
+    position: fixed;
+    z-index: 25;
+    color: #f0ecf7;
+    width: min(230px, calc(100vw - 10px));
+    padding: 5px;
+    border-radius: 9px;
+    border: 1px solid #514b5d;
+    box-shadow: 0 10px 30px #09070f77, 0 2px 6px #08071155;
+    background: #27242e;
+    max-height: calc(100dvh - 10px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    user-select: none;
+}
+.quickMenu strong {
+    display: block;
+    padding: 5px 12px 6px;
+    color: var(--violet);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    overflow: hidden;
+}
+.quickMenu button {
+    padding: 5px 9px 5px 23px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    justify-content: space-between;
+    width: 100%;
+    font-size: 13px;
+    font-weight: 450;
+    line-height: 1.4;
+    position: relative;
+    text-align: left;
+}
+.quickMenu button:enabled:is(:hover, :focus-visible) {
+    background: #684d94;
+    outline: none;
+}
+.quickMenu kbd {
+    color: #d1c9da;
+    font: 11px/1.3 'IBM Plex Mono', monospace;
+}
+.quickMenu [aria-haspopup] kbd {
+    font-size: 17px;
+    line-height: 1;
+}
+.quickMenu [aria-checked='true']::before {
+    content: '✓';
+    position: absolute;
+    left: 6px;
+}
+.quickMenu hr {
+    margin: 4px 7px;
+    border-color: #494451;
+}
+.checks {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-block: 17px;
+}
+.tick {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    cursor: pointer;
+}
+.tick input {
+    margin: 0;
+    width: 15px;
+    height: 15px;
+    accent-color: var(--accent);
+}
+.tick.private {
+    margin-block: 16px;
+    color: #dac8fe;
+}
+#account {
+    max-width: 15ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: block;
+    font-size: 14px;
+}
+#accountActions {
+    border: none;
+    padding: 0;
+    margin: 0;
+    min-width: 0;
+}
+#accountStatus {
+    color: #ddc6ff;
+    display: block;
+    margin-top: 10px;
+}
+#recentActivity {
+    list-style: none;
+    max-height: 33vh;
+    padding: 0;
+    overflow: auto;
+}
+#recentActivity li {
+    padding-block: 8px;
+    border-bottom: 1px solid var(--border);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+#recentActivity small {
+    color: var(--violet);
+}
+.desk, .workspace > * {
+    min-width: 0;
+}
+@media (max-width: 600px) {
+    .brand strong, .brand b {
+        display: none;
+    }
+    #account {
+        max-width: 10ch;
+        padding: 6px 9px;
+    }
+    .stagepanel .panelhead {
+        gap: 5px;
+    }
+    .stagepanel h2 {
+        font-size: 14px;
     }
 }

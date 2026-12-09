@@ -219,5 +219,9 @@ export default [
         "argsIgnorePattern": "^_"
       }]
     }
+  },
+  {
+    files: ["views/scripts/theater/geometry.mjs"],
+    languageOptions: { ecmaVersion: 2025 }
   }
 ];

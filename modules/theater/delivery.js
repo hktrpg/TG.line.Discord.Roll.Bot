@@ -131,11 +131,14 @@ async function dispatch(db, platform, send = sendImage) {
         { sort: { deadline: 1 } },
     );
     if (!job) return;
-    const target = await targets.findOne({ key: job.target, room: job.room, platform, ...active() });
+    // Registration and channel consent can both be revoked while the job is queued.
+    const target = job.accountId
+        ? await require('./account').cardTarget(db, job.accountId, job.target)
+        : await targets.findOne({ key: job.target, room: job.room, platform, ...active() });
     const room = await rooms.findOne({ _id: job.room, ...active() }, { projection: { _id: 1 } });
     let state = 'failed',
         reason = '配對已解除或劇場已關閉。';
-    if (room && target) {
+    if (room && target?.platform === platform && (!job.accountId || target.channel === job.channelId)) {
         try {
             await send(target, job);
             state = 'sent';

@@ -1,4 +1,14 @@
 import { labelText } from './locale.mjs';
+import {
+    dimensions,
+    formats,
+    drawDeformed,
+    geometry,
+    validStyle,
+    titleStyles,
+    titlePositions,
+} from './geometry.mjs';
+import { drawTitle } from './title.mjs';
 import { drawDie } from './dice.mjs';
 
 export const W = 1280,
@@ -7,6 +17,7 @@ export const W = 1280,
 export const names = {
     background: labelText('背景'),
     portrait: labelText('角色立繪'),
+    raster: labelText('像素圖層'),
     model: labelText('3D 模型'),
     dialogue: labelText('對話框'),
     note: labelText('情報卡'),
@@ -16,6 +27,7 @@ export function layer(kind, extra = {}) {
     const positions = {
         background: [640, 360],
         portrait: [340, 440],
+        raster: [640, 360],
         model: [640, 340],
         dialogue: [640, 608],
         note: [840, 270],
@@ -102,6 +114,12 @@ export function valid(p) {
         (s) =>
             s &&
             str(s.name, 60) &&
+            (s.ratio === undefined || (typeof s.ratio === 'string' && Object.hasOwn(formats, s.ratio))) &&
+            (s.titleStyle === undefined || titleStyles.includes(s.titleStyle)) &&
+            (s.titlePosition === undefined || titlePositions.includes(s.titlePosition)) &&
+            (s.titleSize === undefined || between(s.titleSize, 16, 42)) &&
+            (s.titleColor === undefined ||
+                (typeof s.titleColor === 'string' && /^#[a-f\d]{6}$/i.test(s.titleColor))) &&
             (s.script === undefined || str(s.script, 12_000)) &&
             (s.cueIndex === undefined || (Number.isInteger(s.cueIndex) && between(s.cueIndex, -1, 12_000))) &&
             between(s.seconds, 2, 90) &&
@@ -115,6 +133,7 @@ export function valid(p) {
                 if (
                     !l ||
                     !str(l.name, 60) ||
+                    !validStyle(l) ||
                     !between(l.scale, 20, 200) ||
                     !between(l.opacity, 0, 100) ||
                     !between(l.x, 0, W) ||
@@ -132,7 +151,7 @@ export function valid(p) {
                         between(l.yaw, -180, 180) &&
                         between(l.pitch, -90, 90)
                     );
-                if (['background', 'portrait'].includes(l.kind))
+                if (['background', 'portrait', 'raster'].includes(l.kind))
                     return (
                         art.includes(l.asset) ||
                         (typeof l.asset === 'string' &&
@@ -146,6 +165,7 @@ export function valid(p) {
                     );
                 return (
                     l.kind === 'dice' &&
+                    !l.secret &&
                     str(l.text, 2000) &&
                     Number.isInteger(l.style) &&
                     between(l.style, 0, 9) &&
@@ -238,20 +258,21 @@ function dialogue(c, l, w, h) {
         retro = l.box === 'retro',
         x = -w / 2,
         y = -h / 2;
-    rounded(
-        c,
-        x,
-        y,
-        w,
-        h,
-        retro ? 0 : 13,
-        paper ? '#f1e4d3f7' : retro ? '#100f13' : '#15111ee8',
-        retro ? '#fff' : '#b39dc79c',
-    );
+    if (l.showBackground !== false)
+        rounded(
+            c,
+            x,
+            y,
+            w,
+            h,
+            retro ? 0 : 13,
+            paper ? '#f1e4d3f7' : retro ? '#100f13' : '#15111ee8',
+            retro ? '#fff' : '#b39dc79c',
+        );
     c.fillStyle = paper ? '#59324c' : '#c4a4ee';
-    c.fillRect(x + 1, y + 16, 4, h - 32);
+    if (l.showBackground !== false) c.fillRect(x + 1, y + 16, 4, h - 32);
     c.font = 'bold 28px ' + font;
-    if (l.speaker) {
+    if (l.speaker && l.showTitle !== false) {
         const label = Math.min(w - 70, c.measureText(l.speaker).width + 62);
         rounded(c, x + 30, y - 25, label, 48, 8, paper ? '#693752' : '#59417c', '#c9a6ed');
         c.fillStyle = 'white';
@@ -259,42 +280,62 @@ function dialogue(c, l, w, h) {
         c.fillStyle = '#debbff';
         c.fillText('✧', x + 38, y + 8);
     }
-    c.fillStyle = paper ? '#291e20' : '#fffafc';
+    if (l.showBackground === false) {
+        c.shadowColor = 'black';
+        c.shadowBlur = 6;
+    }
+    c.fillStyle = paper && l.showBackground !== false ? '#291e20' : '#fffafc';
     c.translate(x + 38, y + 42);
     writing(c, l.text, w - 92, h - 52, 33);
 }
 function drawRoll(c, l, w, h, spin) {
-    rounded(c, -w / 2, -h / 2, w, h, 18, '#191421ef', '#aa91be');
-    c.font = 'bold 20px ' + font;
-    c.fillStyle = '#c6a3ee';
-    c.fillText(l.name, -w / 2 + 22, -h / 2 + 32);
     const count = l.display === 'physical' ? l.dice.length : 0;
-    const cols = Math.min(count, 8),
-        rows = Math.ceil(count / 8),
-        d = Math.min(108, (w - 27) / Math.max(cols, 1), 150 / Math.max(rows, 1));
-    for (let i = 0; i < count; i++)
+    const text = !count || l.showText !== false;
+    const top = l.showTitle === false ? 12 : 42;
+    if (l.showBackground !== false) rounded(c, -w / 2, -h / 2, w, h, 18, '#191421ef', '#aa91be');
+    else {
+        c.shadowColor = 'black';
+        c.shadowBlur = 6;
+    }
+    if (l.showTitle !== false) {
+        c.font = 'bold 20px ' + font;
+        c.fillStyle = '#c6a3ee';
+        c.fillText(l.name, -w / 2 + 22, -h / 2 + 32, w - 44);
+    }
+    const cols = Math.min(count, 8);
+    const rows = Math.ceil(count / 8);
+    const room = h - top - (text ? 88 : 12);
+    const d = Math.min(text ? 108 : 180, (w - 27) / Math.max(cols, 1), room / Math.max(rows, 1));
+    const y = -h / 2 + top + (text ? 0 : (room - rows * d) / 2);
+    for (let i = 0; i < count; i++) {
+        const row = Math.floor(i / cols);
+        const inRow = Math.min(cols, count - row * cols);
         drawDie(
             c,
-            ((i % cols) - (cols - 1) / 2) * d,
-            -h / 2 + 42 + (Math.floor(i / cols) + 0.5) * d,
+            ((i % cols) - (inRow - 1) / 2) * d,
+            y + (row + 0.5) * d,
             d * 0.48,
             l.dice[i].sides,
             l.dice[i].value,
             l.style,
             spin,
         );
-    c.translate(-w / 2 + 22, -h / 2 + 46 + rows * d);
+    }
+    if (!text) return;
+    c.translate(-w / 2 + 22, y + 4 + rows * d);
     c.fillStyle = 'white';
-    writing(c, l.text, w - 44, h - 60 - rows * d, 28);
+    writing(c, l.text, w - 44, h - top - 18 - rows * d, 28);
 }
-function bounds(l, img) {
-    if (l.kind === 'dialogue') return [1176, 142];
-    if (l.kind === 'note') return [450, 240];
+
+function bounds(l, img, width, height) {
+    if (l.kind === 'dialogue') return [width - 104, Math.min(210, Math.round(height * 0.197))];
+    if (l.kind === 'note') return [Math.min(450, width - 80), 240];
     if (l.kind === 'dice') return [520, 280];
+    if (l.kind === 'raster') return [img.width, img.height];
     const scale =
         l.kind === 'background'
-            ? Math.max(W / img.width, H / img.height)
-            : Math.min(680 / img.width, 660 / img.height);
+            ? Math.max(width / img.width, height / img.height)
+            : Math.min(Math.min(680, width * 0.85) / img.width, Math.min(660, height * 0.95) / img.height);
     return [img.width * scale, img.height * scale];
 }
 const pixels = new WeakMap();
@@ -308,52 +349,79 @@ function pixelated(im) {
     }
     return pixels.get(im);
 }
-function paintLayer(c, l, images, spin) {
+export function paintLayer(c, l, images, spin, width, height) {
     if (!l.visible) return;
     const resource = images.get(l.asset);
-    const im = l.kind === 'model' ? resource.draw(l.yaw, l.pitch) : resource,
-        [w, h] = bounds(l, im),
-        scale = l.scale / 100;
+    const im = l.kind === 'model' ? resource.draw(l.yaw, l.pitch) : resource;
+    const [w, h] = bounds(l, im, width, height);
+    const box = geometry(l, width, height, w, h);
+    const { a, b, c: shear, d, e, f } = box.matrix;
     c.save();
-    c.translate(l.x, l.y);
-    c.scale(scale, scale);
+    c.transform(a, b, shear, d, e, f);
     c.globalAlpha = l.opacity / 100;
-    if (im) {
-        if (l.flip) c.scale(-1, 1);
-        c.filter =
-            { sepia: 'sepia(.8)', mono: 'grayscale(1)', blur: 'blur(4px)', contrast: 'contrast(1.4)' }[
-                l.filter
-            ] || 'none';
-        c.imageSmoothingEnabled = l.filter !== 'pixel';
-        c.drawImage(l.filter === 'pixel' ? pixelated(im) : im, -w / 2, -h / 2, w, h);
-    } else if (l.kind === 'dice') drawRoll(c, l, w, h, spin);
-    else dialogue(c, l, w, h);
+    c.globalCompositeOperation = l.blend || 'source-over';
+    c.filter =
+        { sepia: 'sepia(.8)', mono: 'grayscale(1)', blur: 'blur(4px)', contrast: 'contrast(1.4)' }[
+            l.filter
+        ] || 'none';
+    drawDeformed(c, l, w, h, spin, (ctx) => {
+        if (im) {
+            ctx.imageSmoothingEnabled = l.filter !== 'pixel';
+            ctx.drawImage(l.filter === 'pixel' ? pixelated(im) : im, -w / 2, -h / 2, w, h);
+        } else if (l.kind === 'dice') drawRoll(ctx, l, w, h, spin);
+        else dialogue(ctx, l, w, h);
+    });
     c.restore();
-    return { x: l.x - (w * scale) / 2, y: l.y - (h * scale) / 2, w: w * scale, h: h * scale };
+    // Transparent pasted pixels must not block clicks on the layers underneath.
+    if (l.kind === 'raster' || l.kind === 'portrait') {
+        const contains = box.contains;
+        box.contains = (x, y) => {
+            if (!contains(x, y)) return false;
+            if (l.warp || l.distort || l.perspective) return true;
+            const local = box.local(x, y);
+            const px = (local.x / w + 0.5) * im.width;
+            const py = (local.y / h + 0.5) * im.height;
+            return opaque(im, px, py);
+        };
+    }
+    return box;
 }
-function effects(c, s) {
-    const g = c.createRadialGradient(640, 340, 260, 640, 340, 730);
+let sampler;
+function opaque(image, x, y) {
+    if (!sampler) {
+        const cv = document.createElement('canvas');
+        cv.width = cv.height = 1;
+        sampler = cv.getContext('2d', { willReadFrequently: true });
+    }
+    sampler.clearRect(0, 0, 1, 1);
+    sampler.drawImage(image, Math.floor(x), Math.floor(y), 1, 1, 0, 0, 1, 1);
+    return sampler.getImageData(0, 0, 1, 1).data[3] > 5;
+}
+function effects(c, s, width, height) {
+    const x = width / 2,
+        y = height / 2;
+    const g = c.createRadialGradient(x, y, Math.min(x, y) * 0.7, x, y, Math.hypot(x, y));
     g.addColorStop(0, 'transparent');
     g.addColorStop(1, 'rgba(10,5,23,' + s.shade / 100 + ')');
     c.fillStyle = g;
-    c.fillRect(0, 0, W, H);
+    c.fillRect(0, 0, width, height);
     if (s.tone !== 'none') {
         c.save();
         c.globalCompositeOperation = s.tone === 'mono' ? 'saturation' : 'source-over';
         c.fillStyle = { mono: '#777', dusk: '#9544cc33', gold: '#ffab4830', ice: '#4fbeff30' }[s.tone];
-        c.fillRect(0, 0, W, H);
+        c.fillRect(0, 0, width, height);
         c.restore();
     }
 }
-export function particles(c, s, time) {
+export function particles(c, s, time, width = c.canvas.width, height = c.canvas.height) {
     if (s.particle === 'none') return;
     const rain = s.particle === 'rain',
         snow = s.particle === 'snow',
         embers = s.particle === 'embers';
     for (let i = 0; i < (rain ? 100 : 45); i++) {
-        const x = (i * 347 + Math.cos(i * 1.7) * 67 + Math.sin(time + i) * 7 + W) % W;
+        const x = (i * 347 + Math.cos(i * 1.7) * 67 + Math.sin(time + i) * 7 + width) % width;
         const speed = rain ? 440 : snow ? 45 : embers ? -26 : -6,
-            y = (((i * i * 21.7 + time * speed) % H) + H) % H;
+            y = (((i * i * 21.7 + time * speed) % height) + height) % height;
         c.fillStyle = embers ? '#ffbd6bad' : '#f3e6ffa8';
         if (rain) {
             c.strokeStyle = '#d9eaff77';
@@ -372,27 +440,25 @@ export function particles(c, s, time) {
     }
 }
 export function render(canvas, s, images, { time = 0, mini = false, spin = 0 } = {}) {
+    const [width, height] = dimensions(s);
+    const scale = mini ? 0.225 : 1;
+    const w = Math.round(width * scale),
+        h = Math.round(height * scale);
+    if (canvas.width !== w) canvas.width = w;
+    if (canvas.height !== h) canvas.height = h;
     const c = canvas.getContext('2d');
-    c.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
+    c.setTransform(w / width, 0, 0, h / height, 0, 0);
     c.fillStyle = '#211b2b';
-    c.fillRect(0, 0, W, H);
-    const lastImage = s.layers.findLastIndex((l) => l.asset && l.visible);
-    if (lastImage === -1) effects(c, s, time);
+    c.fillRect(0, 0, width, height);
+    const lastImage = s.layers.findLastIndex((l) => l.asset && l.visible && l.kind !== 'raster');
+    if (lastImage === -1) effects(c, s, width, height);
     const boxes = s.layers.map((l, i) => {
-        const box = mini && !['background', 'model'].includes(l.kind) ? null : paintLayer(c, l, images, spin);
-        if (i === lastImage) effects(c, s, time);
+        const box = mini && !l.asset ? null : paintLayer(c, l, images, spin, width, height);
+        if (i === lastImage) effects(c, s, width, height);
         return box;
     });
-    if (!mini) {
-        c.font = '500 22px ' + font;
-        const width = Math.min(470, c.measureText(s.name).width + 65);
-        rounded(c, 31, 30, width, 42, 22, '#191525c9', '#baa1cb88');
-        c.fillStyle = '#ddbdff';
-        c.fillText('✧', 45, 58);
-        c.fillStyle = '#fff';
-        c.fillText(s.name, 75, 58, width - 56);
-    }
-    particles(c, s, time);
+    if (!mini) drawTitle(c, s, width, height, font);
+    particles(c, s, time, width, height);
     return boxes;
 }
 export const blob = (canvas, type = 'image/jpeg') =>

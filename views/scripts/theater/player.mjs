@@ -51,6 +51,8 @@ export async function audience(id) {
     }
     function draw(frame, image) {
         cancelAnimationFrame(anim);
+        cv.width = image.naturalWidth;
+        cv.height = image.naturalHeight;
         const start = performance.now();
         let last = -Infinity;
         function tick(now) {

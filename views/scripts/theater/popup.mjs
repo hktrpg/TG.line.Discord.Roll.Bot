@@ -1,0 +1,122 @@
+import { labelText as t } from './locale.mjs';
+import { node, run } from './ui.mjs';
+
+let active;
+export function closePopup() {
+    active?.abort();
+    active = null;
+}
+
+// These are pointer menus. Opening one never focuses a dialog or traps the editor.
+export function popup(event, title, items) {
+    event.preventDefault();
+    closePopup();
+    active = new AbortController();
+    const { signal } = active;
+    const host = event.target.closest('dialog') || document.body;
+    const anchor = event.currentTarget.getBoundingClientRect();
+    const x = event.clientX || anchor.left,
+        y = event.clientY || anchor.bottom;
+    const panels = [];
+    let timer;
+    function trim(depth) {
+        clearTimeout(timer);
+        while (panels.length > depth) panels.pop().remove();
+    }
+    function open(entries, depth, parent) {
+        trim(depth);
+        const menu = node('div', undefined, 'quickMenu');
+        menu.setAttribute('role', 'menu');
+        menu.setAttribute('aria-label', title);
+        panels.push(menu);
+        if (!depth) menu.append(node('strong', title));
+        else if (innerWidth < 480) {
+            const back = node('button', '‹  ' + parent.firstChild.textContent);
+            back.type = 'button';
+            back.addEventListener('click', () => trim(depth));
+            menu.append(back, node('hr'));
+        }
+        for (const item of entries) {
+            if (!item) {
+                menu.append(node('hr'));
+                continue;
+            }
+            const [label, action, hint, checked] = item;
+            const sub = Array.isArray(action);
+            const row = node('button');
+            row.type = 'button';
+            row.disabled = !action;
+            row.setAttribute('role', checked === undefined ? 'menuitem' : 'menuitemcheckbox');
+            if (checked !== undefined) row.setAttribute('aria-checked', checked);
+            if (sub) row.setAttribute('aria-haspopup', 'menu');
+            row.append(node('span', t(label)), node('kbd', sub ? '›' : hint || ''));
+            const expand = () => {
+                clearTimeout(timer);
+                open(action, depth + 1, row);
+            };
+            row.addEventListener('pointerenter', () => {
+                clearTimeout(timer);
+                if (innerWidth >= 480) timer = setTimeout(() => (sub ? expand() : trim(depth + 1)), 160);
+            });
+            row.addEventListener(
+                'click',
+                sub
+                    ? expand
+                    : run(async () => {
+                          closePopup();
+                          await action();
+                      }),
+            );
+            menu.append(row);
+        }
+        menu.addEventListener('contextmenu', (e) => e.preventDefault());
+        menu.addEventListener('scroll', () => trim(depth + 1));
+        host.append(menu);
+        const rect = parent?.getBoundingClientRect();
+        let left = rect ? rect.right + 3 : x;
+        if (rect && left + menu.offsetWidth > innerWidth) left = rect.left - menu.offsetWidth - 3;
+        if (rect && innerWidth < 480) left = rect.left;
+        menu.style.left = Math.max(5, Math.min(left, innerWidth - menu.offsetWidth - 5)) + 'px';
+        menu.style.top = Math.max(5, Math.min(rect?.top ?? y, innerHeight - menu.offsetHeight - 5)) + 'px';
+    }
+    open(items, 0);
+    signal.addEventListener('abort', () => trim(0));
+    document.addEventListener(
+        'pointerdown',
+        (e) => {
+            if (!e.target.closest('.quickMenu')) closePopup();
+        },
+        { capture: true, signal },
+    );
+    document.addEventListener(
+        'keydown',
+        (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                closePopup();
+                return;
+            }
+            if (!['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft', 'Enter'].includes(e.key)) {
+                closePopup();
+                return;
+            }
+            e.preventDefault();
+            const buttons = [...panels.at(-1).querySelectorAll('button:enabled')];
+            const i = buttons.indexOf(document.activeElement);
+            if (e.key === 'ArrowLeft' && panels.length > 1) trim(panels.length - 1);
+            else if (e.key === 'Enter' || e.key === 'ArrowRight') buttons[i]?.click();
+            else buttons[(i + (e.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length]?.focus();
+        },
+        { capture: true, signal },
+    );
+    window.addEventListener('resize', closePopup, { signal });
+    window.addEventListener('blur', closePopup, { signal });
+    const initialScroll = window.scrollY;
+    window.addEventListener(
+        'scroll',
+        () => {
+            if (window.scrollY !== initialScroll) closePopup();
+        },
+        { signal },
+    );
+}

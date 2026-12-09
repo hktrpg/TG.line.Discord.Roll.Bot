@@ -5,7 +5,10 @@ const { Worker } = require('node:worker_threads');
 const express = require('express');
 const mongoose = require('mongoose');
 const { RateLimiterMemory } = require('rate-limiter-flexible');
+const formats = require('../../views/scripts/theater/formats.json');
 const { active, collections, enabled, lineOrigin, token } = require('./delivery');
+
+const { mountAccount, authenticate, cardTarget } = require('./account');
 
 const root = path.resolve(__dirname, '../../views');
 const hash = (key) => createHash('sha256').update(key).digest('hex');
@@ -40,6 +43,7 @@ async function roll(body) {
         const values = dice.map((d) => d.value);
         return {
             dice,
+            secret: body.secret === true,
             count,
             text:
                 count +
@@ -77,7 +81,7 @@ async function roll(body) {
             worker.once('exit', () => resolve(null));
         });
         check(result, 422, '系統未能解析指令、結果過長或超過 4 秒處理時限。');
-        return result;
+        return { ...result, secret: result.secret || body.secret === true };
     } finally {
         clearTimeout(timer);
         await worker?.terminate();
@@ -162,6 +166,7 @@ function mountTheater(app, getDb = () => mongoose.connection.db) {
         req.theater = c;
         ready.then(() => next(), next);
     });
+    mountAccount(api, { route, limit, check, getDb });
     api.post(
         '/rooms',
         limit(12, 3600),
@@ -258,13 +263,13 @@ function mountTheater(app, getDb = () => mongoose.connection.db) {
                 throw new Error('invalid signature');
             const sharp = require('sharp')(input, { limitInputPixels: 1280 * 720 });
             const info = await sharp.metadata();
-            if (info.format !== 'jpeg' || info.width !== 1280 || info.height !== 720)
-                throw new Error('invalid size');
+            const supported = Object.values(formats).some(([w, h]) => info.width === w && info.height === h);
+            if (info.format !== 'jpeg' || !supported) throw new Error('invalid size');
             const data = await sharp.jpeg({ quality: 85 }).toBuffer();
             if (data.length > 800 * 1024) throw new Error('excess bytes');
             return data.toString('base64');
         } catch {
-            check(false, 422, '請使用劇場產生的 1280 × 720 JPEG。');
+            check(false, 422, '請使用劇場支援的 JPEG 尺寸。');
         }
     }
     api.post(
@@ -325,7 +330,14 @@ function mountTheater(app, getDb = () => mongoose.connection.db) {
         route(async (req, res) => {
             const { id: room, request, target } = req.params;
             check(/^[a-f\d-]{36}$/.test(request), 400, '傳送識別碼無效。');
-            const channel = await req.theater.targets.findOne({ key: target, room, ...active() });
+            let channel, account;
+            if (target.startsWith('card-')) {
+                account = await authenticate(getDb(), req.get('X-Card-Token'));
+                check(account, 401, '請重新登入角色卡帳戶。');
+                channel = await cardTarget(getDb(), account._id, target);
+            } else {
+                channel = await req.theater.targets.findOne({ key: target, room, ...active() });
+            }
             check(channel, 403, '頻道未配對或授權已過期。');
             if (channel.platform === 'Line') {
                 try {
@@ -338,6 +350,7 @@ function mountTheater(app, getDb = () => mongoose.connection.db) {
             const job = {
                 _id: room + request,
                 platform: channel.platform,
+                ...(account && { accountId: account._id, channelId: channel.channel }),
                 target,
                 room,
                 state: 'queued',
@@ -380,6 +393,8 @@ function mountTheater(app, getDb = () => mongoose.connection.db) {
     );
     api.use((err, req, res, next) => {
         if (res.headersSent) return next(err);
+        if (err.statusCode === 413 && req.path.startsWith('/account/projects/'))
+            return res.status(413).json({ error: '雲端專案上限為 12 MiB。' });
         res.status(err.statusCode || 503).json({
             error:
                 err.publicMessage ||

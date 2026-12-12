@@ -248,7 +248,22 @@ const rollDiceCommand = function ({
 
     default:
       try {
-        reply.text = nomalDiceRoller(mainMsg[0], mainMsg[1], mainMsg[2], resolvedLocale);
+        // Optional per-command mapping, also usable in saved commands.
+        const labels = new Map();
+        const rule = /^(?:\d+\s+)?\S+\s+--on\s+(.+)$/i.exec(inputStr?.trim() || mainMsg.join(' '));
+        if (rule) {
+          for (const entry of rule[1].split('|')) {
+            const match = /^(-?\d{1,12}):(.{1,120})$/.exec(entry.trim());
+            if (!match || labels.has(match[1]) || labels.size >= 10) {
+              reply.text = translate('rollbase.on_usage');
+              return reply;
+            }
+            labels.set(match[1], match[2].trim());
+          }
+        }
+        const multi = /^\d+$/.test(mainMsg[0]);
+        reply.text = nomalDiceRoller(mainMsg[0], rule && !multi ? '' : mainMsg[1],
+          rule ? '' : mainMsg[2], resolvedLocale, labels);
         return reply;
       } catch {
         return reply;
@@ -459,7 +474,7 @@ const BuildRollDice = function (inputStr) {
  * @param {string} text2 - 第三參數，通常是描述文字
  * @returns {string} 擲骰結果字串
  */
-const nomalDiceRoller = function (text0, text1, text2, locale = i18n.DEFAULT_LOCALE) {
+const nomalDiceRoller = function (text0, text1, text2, locale = i18n.DEFAULT_LOCALE, labels) {
   const translate = i18n.createTranslator(locale);
   const ERROR_MESSAGES = getErrorMessages(translate);
   // 參數預處理
@@ -501,7 +516,7 @@ const nomalDiceRoller = function (text0, text1, text2, locale = i18n.DEFAULT_LOC
 
     // 使用 Array.from 替代循環效率更高
     const results = Array.from({ length: rollCount }, (_, i) => {
-      const answer = oneTimeRoll(text1, locale);
+      const answer = oneTimeRoll(text1, locale, labels);
       return answer ? `${i + 1}# ${answer}` : null;
     });
 
@@ -516,7 +531,7 @@ const nomalDiceRoller = function (text0, text1, text2, locale = i18n.DEFAULT_LOC
     const description = text1 ? ` ${text1}` : '';
     finalString = `${command}：${description}\n`;
 
-    const answer = oneTimeRoll(command, locale);
+    const answer = oneTimeRoll(command, locale, labels);
     if (!answer) return;
 
     finalString += answer;
@@ -531,7 +546,7 @@ const nomalDiceRoller = function (text0, text1, text2, locale = i18n.DEFAULT_LOC
  * @param {string} text0 - 骰子表達式
  * @returns {string} 擲骰結果字串，或空字串（錯誤）
  */
-function oneTimeRoll(text0, locale = i18n.DEFAULT_LOCALE) {
+function oneTimeRoll(text0, locale = i18n.DEFAULT_LOCALE, labels) {
   const translate = i18n.createTranslator(locale);
   const ERROR_MESSAGES = getErrorMessages(translate);
   try {
@@ -576,13 +591,11 @@ function oneTimeRoll(text0, locale = i18n.DEFAULT_LOCALE) {
       .replace(/true/i, translate('rollbase.bool_true'))
       .replace(/false/i, translate('rollbase.bool_false'));
 
-    // 檢查方程式長度
+    const suffix = labels?.has(answer) ? ' ' + labels.get(answer) : '';
     if (equation.length > DICE_LIMITS.MAX_DISPLAY_LENGTH) {
-      return `${answer}${ERROR_MESSAGES.DISPLAY_LIMIT}`;
+      return answer + ERROR_MESSAGES.DISPLAY_LIMIT + suffix;
     }
-
-    // 使用模板字符串提高字串操作效率
-    return `${equation} = ${answer}`;
+    return equation + ' = ' + answer + suffix;
   } catch {
     console.error('rollbase error: oneTimeRoll - inputstr', text0);
     return '';

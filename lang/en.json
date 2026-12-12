@@ -42,7 +42,7 @@
   },
   "rollbase": {
     "game_name": "【Basic Dice】.z xDy kl dh",
-    "help": "【🎲 Basic Dice】\n╭────── 🎯 Format ──────\n│ • [dice]d[sides][operator][value]\n│ • Optional label after a space\n│\n├────── 🔢 Math ──────\n│ Operators:\n│ 　• + - * / ( )\n│ 　• > < >= <=\n│ 　e.g. ((2d6+1)*2)-5/2>=10\n│\n├────── ✨ Special ──────\n│ Multi-roll:\n│ 　• [count] [notation]\n│ 　• Max {{max_roll_times}}\n│ 　e.g. 5 3D6\n│\n│ Keep / drop:\n│ 　• kh[N] — keep highest N\n│ 　• kl[N] — keep lowest N\n│ 　• dh[N] — drop highest N\n│ 　• dl[N] — drop lowest N\n│\n├────── 📝 Examples ──────\n│ • (2d6+1)*2 attack!\n│ 　sample: (10[5+5]+1)2 = 22\n│\n│ • 3d6kh1\n│ 　keep highest 1\n│\n│ • 3d6dl2\n│ 　drop lowest 2\n╰──────────────",
+    "help": "【🎲 Basic Dice】\n╭────── 🎯 Format ──────\n│ • [dice]d[sides][operator][value]\n│ • Optional label after a space\n│\n├────── 🔢 Math ──────\n│ Operators:\n│ 　• + - * / ( )\n│ 　• > < >= <=\n│ 　e.g. ((2d6+1)*2)-5/2>=10\n│\n├────── ✨ Special ──────\n│ Multi-roll:\n│ 　• [count] [notation]\n│ 　• Max {{max_roll_times}}\n│ 　e.g. 5 3D6\n│\n│ Keep / drop:\n│ 　• kh[N] — keep highest N\n│ 　• kl[N] — keep lowest N\n│ 　• dh[N] — drop highest N\n│ 　• dl[N] — drop lowest N\n│\n├────── 📝 Examples ──────\n│ • (2d6+1)*2 attack!\n│ 　sample: (10[5+5]+1)2 = 22\n│\n│ • 3d6kh1\n│ 　keep highest 1\n│\n│ • 3d6dl2\n│ 　drop lowest 2\n╰──────────────\n1d100 --on 1:Miss|100:Hit adds labels to matching totals (up to 10).",
     "multi_roll_header": "{{count}} rolls:\n{{notation}}{{description}}\n",
     "errors": {
       "dice_count_limit": "Dice count not supported: below {{below}} or above {{above}}",
@@ -51,6 +51,7 @@
       "rr_error_footer": "Dice notation help: https://dice-roller.github.io/documentation/guide/notation/dice.html#standard-d-n",
       "max_roll_times": "Exceeded maximum roll count ({{max}})"
     },
+    "on_usage": "1d100 --on 1:Miss|100:Hit",
     "bool_true": "Success",
     "bool_false": "Failure"
   },

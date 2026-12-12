@@ -367,8 +367,8 @@ const getAvatar = async (discordMessage, discordClient, avatarUrl = null) => {
 const getName = async (discordMessage, inputStr) => {
     let content = inputStr.replace(/^\s*\S+[ \t]*/, '');
     let fontSizes = discordMessage?.fontSizes;
-    if (!discordMessage?.interaction && /^--size(?:\s|$)/i.test(content)) {
-        const match = /^--size[ \t]+(\d{1,2})(?:,(\d{1,2}))?(?=\s|$)[ \t]*/i.exec(content);
+    if (!discordMessage?.interaction && /^--size(?:[=\s]|$)/i.test(content)) {
+        const match = /^--size(?:=|[ \t]+)(\d{1,2})(?:,(\d{1,2}))?(?=\s|$)[ \t]*/i.exec(content);
         if (!match) return null;
         fontSizes = [Number(match[1]), Number(match[2] || match[1])];
         content = content.slice(match[0].length);
@@ -467,8 +467,9 @@ const tokernMaker3 = async (imageLocation, name) => {
 }
 
 async function addTextOnImage(token, text = '', text2 = '', name, fontSizes) {
+    const colorTextBuilder = captionBuilder(fontSizes);
     try {
-        const svgBuffer = colorTextBuilder({ text, text2, fontSizes, size: [92, 61], position: 96 });
+        const svgBuffer = colorTextBuilder({ text, text2, size: [92, 61], position: 96 });
         let image = await sharp(token)
             .composite([
                 {
@@ -485,8 +486,9 @@ async function addTextOnImage(token, text = '', text2 = '', name, fontSizes) {
 }
 
 async function addTextOnImage2(token, text = ' ', text2 = ' ', name, fontSizes) {
+    const colorTextBuilder = captionBuilder(fontSizes);
     try {
-        const svgBuffer = colorTextBuilder({ text, text2, fontSizes, size: [96, 66], position: 96 });
+        const svgBuffer = colorTextBuilder({ text, text2, size: [96, 66], position: 96 });
         let image = await sharp(token)
             .composite([
                 {
@@ -713,7 +715,11 @@ const discordCommand = [
 ];
 
 
-function colorTextBuilder({ size, text, text2, position, fontSizes }) {
+function captionBuilder(fontSizes) {
+    return options => renderCaption({ ...options, fontSizes });
+}
+
+function renderCaption({ size, text, text2, position, fontSizes }) {
     const singleLine = !text2;
     const fallback = singleLine ? size[0] : size[1];
     const textSize = fontSizes?.[0] ?? fallback;
@@ -758,7 +764,7 @@ module.exports = {
     getAvatar,
     getName,
     getFileExtension,
-    colorTextBuilder
+    colorTextBuilder: renderCaption
 };
 
 /**

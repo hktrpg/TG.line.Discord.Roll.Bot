@@ -6,7 +6,7 @@ const { getName, colorTextBuilder, discordCommand, rollDiceCommand } = require('
 test.each(['.token', '.token2', '.token3'])('parses both caption sizes for %s', async command => {
     const result = await getName({}, command + ' --size 52,32\r\n林夕\r\n法師');
     expect(result).toEqual({ text: '林夕', secondLine: '法師', fontSizes: [52, 32] });
-    const single = await getName({}, command + ' --size 40 Ella');
+    const single = await getName({}, command + ' --size=40 Ella');
     expect(single).toMatchObject({ text: 'Ella', fontSizes: [40, 40] });
 });
 

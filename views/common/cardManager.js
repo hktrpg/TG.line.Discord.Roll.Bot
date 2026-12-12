@@ -72,18 +72,13 @@ class CardManager {
     /**
      * 初始化角色卡Vue應用
      * @param {boolean} isPublic - 是否為公開模式
-     * @param {string} templateContent - 模板內容
      */
-    initializeCard(isPublic = false, templateContent = null) {
+    initializeCard(isPublic = false) {
         this.isPublic = isPublic;
         
         try {
-            // 獲取模板內容
-            const finalTemplateContent = templateContent || document.getElementById('array-rendering').innerHTML;
-            
-            // 初始化主卡片應用
             this.card = Vue.createApp({
-                template: finalTemplateContent,
+                render: window.cardViews?.card,
                 data() {
                     return {
                         id: "",
@@ -1035,6 +1030,7 @@ class CardManager {
 
             debugLog('Initializing card list Vue app', 'info');
             this.cardList = Vue.createApp({
+                render: window.cardViews?.list,
                 data() {
                     return {
                         list: [],

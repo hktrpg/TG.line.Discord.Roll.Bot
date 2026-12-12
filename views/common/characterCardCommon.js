@@ -99,73 +99,39 @@ async function initializeVueApps(isPublic = false, skipUITemplateLoad = false) {
         document.title = `${TITLE} @ HKTRPG`;
         updateNavbarTitle(TITLE);
 
-        // Only load UI template if not already loaded (skipUITemplateLoad = true means UI is already loaded)
-        if (!skipUITemplateLoad) {
-            $("#array-rendering").load("/common/characterCardUI.html", function(response, status, xhr) {
-                if (status === "error") {
-                    debugLog(`Failed to load characterCardUI.html: ${xhr.status} ${xhr.statusText}`, 'error');
-                    // Retry once after a delay
-                    setTimeout(() => {
-                        $("#array-rendering").load("/common/characterCardUI.html", function(response2, status2, xhr2) {
-                            if (status2 === "error") {
-                                debugLog(`Retry failed to load characterCardUI.html: ${xhr2.status} ${xhr2.statusText}`, 'error');
-                                return;
-                            }
-                            initializeVueAppsInternal(isPublic, null);
-                        });
-                    }, 1000);
-                    return;
-                }
-                initializeVueAppsInternal(isPublic, null);
-            });
-        } else {
-            // Load the hybrid UI template into a temporary container first
-            const tempContainer = document.createElement('div');
-            tempContainer.style.display = 'none';
-            document.body.append(tempContainer);
-
-            $(tempContainer).load("/common/hybridCharacterCardUI.html", function(response, status, xhr) {
-                if (status === "error") {
-                    debugLog(`Failed to load hybridCharacterCardUI.html: ${xhr.status} ${xhr.statusText}`, 'error');
-                    // Remove the temporary container
-                    tempContainer.remove();
-                    // Retry once after a delay
-                    setTimeout(() => {
-                        const retryContainer = document.createElement('div');
-                        retryContainer.style.display = 'none';
-                        document.body.append(retryContainer);
-
-                        $(retryContainer).load("/common/hybridCharacterCardUI.html", function(response2, status2, xhr2) {
-                            if (status2 === "error") {
-                                debugLog(`Retry failed to load hybridCharacterCardUI.html: ${xhr2.status} ${xhr2.statusText}`, 'error');
-                                retryContainer.remove();
-                                return;
-                            }
-                            const templateContent = retryContainer.innerHTML;
-                            retryContainer.remove();
-                            initializeVueAppsInternal(isPublic, templateContent);
-                        });
-                    }, 1000);
-                    return;
-                }
-
-                const templateContent = tempContainer.innerHTML;
-
-                // Remove the temporary container
-                tempContainer.remove();
-
-                initializeVueAppsInternal(isPublic, templateContent);
-            });
+        if (skipUITemplateLoad) {
+            if (!window.cardViews) throw new Error('Missing card-render.js');
+            initializeVueAppsInternal(isPublic);
+            return;
         }
+
+        // Legacy card test pages still load their template separately.
+        $("#array-rendering").load("/common/characterCardUI.html", function(response, status, xhr) {
+            if (status === "error") {
+                debugLog(`Failed to load characterCardUI.html: ${xhr.status} ${xhr.statusText}`, 'error');
+                // Retry once after a delay
+                setTimeout(() => {
+                    $("#array-rendering").load("/common/characterCardUI.html", function(response2, status2, xhr2) {
+                        if (status2 === "error") {
+                            debugLog(`Retry failed to load characterCardUI.html: ${xhr2.status} ${xhr2.statusText}`, 'error');
+                            return;
+                        }
+                        initializeVueAppsInternal(isPublic);
+                    });
+                }, 1000);
+                return;
+            }
+            initializeVueAppsInternal(isPublic);
+        });
     } catch (error) {
         debugLog(`Error in initializeVueApps: ${error.message}`, 'error');
     }
 }
 
-function initializeVueAppsInternal(isPublic = false, templateContent = null) {
+function initializeVueAppsInternal(isPublic = false) {
     try {
         // Use cardManager to initialize character card
-        cardManager.initializeCard(isPublic, templateContent);
+        cardManager.initializeCard(isPublic);
         
         // Get instance reference
         card = cardManager.getCard();

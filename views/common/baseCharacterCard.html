@@ -29,7 +29,7 @@
         integrity="sha512-iecdLmaskl7CVkqkXNQ/ZH/XLlvWZOJyj7Yy7tcenmpD1ypASozpmT/E0iPtmFIB46ZmdtAc9eNBvH0H/ZpiBw==" crossorigin="anonymous">
     
     <!-- Vue.js -->
-    <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+    <script src="/common/card-render.js"></script>
     
     <!-- Iconify -->
     <script src="https://code.iconify.design/1/1.0.7/iconify.min.js"></script>
@@ -107,33 +107,19 @@
             vueContainerClass: "{{VUE_CONTAINER_CLASS}}"
         };
 
-        // Load common modals
-        $("#commonModals").load("/common/characterCardModals.html", function() {
-            debugLog('Modals loaded', 'info');
+        // The shared SocketManager owns list listeners and the initial request.
+        $("#commonModals").load("/common/characterCardModals.html", function(_response, status) {
+            if (status === "error") {
+                debugLog("Could not load card list", "error");
+                return;
+            }
             if (typeof wwwApplyDomI18n === 'function') wwwApplyDomI18n(document.getElementById('commonModals'));
-        });
-        
-        // Initialize Vue apps with configuration
-        setTimeout(function() {
             initializeVueApps(PAGE_CONFIG.isPublic, true);
-        }, 100);
+        });
 
         // Hide alerts initially
         $('#warning-update').hide();
         $('#warning-updateError').hide();
-
-        // Initialize on body load
-        document.getElementById("body").onload = function () {
-            debugLog(`Body loaded, initializing ${PAGE_CONFIG.isPublic ? 'public' : 'private'} card`, 'info');
-            
-            // Public card specific initialization
-            if (PAGE_CONFIG.isPublic) {
-                socket.emit('getPublicListInfo');
-            }
-        };
-
-        // Public card specific socket listeners
-        {{PUBLIC_SOCKET_LISTENERS}}
     </script>
 </body>
 <!-- HKTRPG Sad -->

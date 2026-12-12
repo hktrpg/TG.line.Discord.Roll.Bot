@@ -35,6 +35,7 @@ const {
     createRateLimitReject
 } = security;
 
+const { sendCardPage, sendCardScript } = require('./www/card-page');
 const www = express();
 const isHttpUrl = (value) => /^https?:\/\//i.test(String(value || '').trim());
 
@@ -407,7 +408,7 @@ async function handleApiRequest(req, res, { skipIpLimit = false } = {}) {
     return;
 }
 
-www.get('/', async (req, res) => {
+www.get('/', async (req, res, next) => {
     if (await checkRateLimit('api', req.ip)) {
         res.status(429).end();
         return;
@@ -425,12 +426,12 @@ www.get('/', async (req, res) => {
     // Map subdomains to specific pages.
     // This only depends on the Host header, so localhost/127.0.0.1 keep existing behavior.
     if (hostname.startsWith('card.') || hostname.startsWith('card2.')) {
-        res.sendFile(process.cwd() + '/views/characterCard.html');
+        sendCardPage(req, res, next, false);
         return;
     }
 
     if (hostname.startsWith('publiccard.') || hostname.startsWith('publiccard2.')) {
-        res.sendFile(process.cwd() + '/views/characterCardPublic.html');
+        sendCardPage(req, res, next, true);
         return;
     }
 
@@ -1016,6 +1017,8 @@ www.use('/common/', async (req, res, next) => {
     next();
 }, express.static(process.cwd() + '/views/common/'));
 
+www.get('/common/card-render.js', sendCardScript);
+
 www.get('/home', async (req, res) => {
     if (await checkRateLimit('api', req.ip)) {
         res.status(429).end();
@@ -1023,19 +1026,19 @@ www.get('/home', async (req, res) => {
     }
     res.sendFile(process.cwd() + '/views/home.html');
 });
-www.get('/card', async (req, res) => {
+www.get('/card', async (req, res, next) => {
     if (await checkRateLimit('card', req.ip)) {
         res.status(429).end();
         return;
     }
-    res.sendFile(process.cwd() + '/views/characterCard.html');
+    sendCardPage(req, res, next, false);
 });
-www.get('/publiccard', async (req, res) => {
+www.get('/publiccard', async (req, res, next) => {
     if (await checkRateLimit('card', req.ip)) {
         res.status(429).end();
         return;
     }
-    res.sendFile(process.cwd() + '/views/characterCardPublic.html');
+    sendCardPage(req, res, next, true);
 });
 
 www.get('/cardtest', async (req, res) => {

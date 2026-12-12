@@ -74,7 +74,7 @@
                 <form id="cardList-Form">
                     <div class="form-group" id="array-cardList">
                         <div class="d-flex align-items-center mb-2">
-                            <input type="text" class="form-control form-control-sm mr-2" data-www-i18n-placeholder="search_card_placeholder" placeholder="搜尋角色卡名稱"
+                            <input type="text" class="form-control form-control-sm mr-2" :placeholder="t('search_card_placeholder')"
                                    v-model="searchQuery">
                             <select class="form-control form-control-sm" style="width:auto" v-model.number="pageSize">
                                 <option :value="12">{{ t('per_page', { n: 12 }) }}</option>

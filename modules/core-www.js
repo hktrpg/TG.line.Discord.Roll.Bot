@@ -27,7 +27,7 @@ const { resolveCharacterAction, replayCharacterAction } = require('./www/charact
 const deferQueue = require('./roll-worker/defer-queue');
 const { buildBusEtaShortcut } = require('./www/bus-shortcut.js');
 const i18n = require('./i18n/i18n.js');
-const { registerRollSystems, webRollFiles, isWebRoll } = require('./www/roll-systems.js');
+const { registerRollSystems, isWebRollFile, isWebRoll } = require('./www/roll-systems.js');
 const patreonTiers = require('./patreon/patreon-tiers.js');
 const patreonSync = require('./patreon/patreon-sync.js');
 const schema = require('./db/schema.js');
@@ -538,8 +538,8 @@ www.get('/api/dice-commands', async (req, res) => {
     const rollDir = path.join(process.cwd(), 'roll');
     const commandsData = [];
 
-    for (const file of webRollFiles(rollDir)) {
-        {
+    for (const file of fs.readdirSync(rollDir)) {
+        if (isWebRollFile(file)) {
             try {
                 const modulePath = path.join(rollDir, file);
                 const commandModule = require(modulePath);

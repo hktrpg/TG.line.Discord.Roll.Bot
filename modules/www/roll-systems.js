@@ -6,24 +6,25 @@ const i18n = require('../i18n/i18n.js');
 
 const ignored = ['z_', 'rollbase', 'demo', 'export', 'forward', 'help', 'init', 'request-rolling', 'token', 'edit'];
 
-function webRollFiles(directory) {
-    return fs.readdirSync(directory).filter(file => file.endsWith('.js') && !ignored.some(prefix => file.startsWith(prefix)));
+function isWebRollFile(file) {
+    return file.endsWith('.js') && !ignored.some(prefix => file.startsWith(prefix));
 }
 
 function isWebRoll(pack) {
     return pack?.webCommand !== false && Array.isArray(pack?.discordCommand) &&
-        pack.discordCommand.length > 0 && typeof pack.gameName === 'function' && typeof pack.getHelpMessage === 'function';
+        typeof pack.gameName === 'function' && typeof pack.getHelpMessage === 'function';
 }
 
 function registerRollSystems(www, { rejectIfApiRateLimited, resolveWwwLocale, directory = path.join(process.cwd(), 'roll') }) {
     // Resolve the parameter against local filenames only. Never load a path from the URL.
     function* packs(system) {
-        for (const file of webRollFiles(directory)) {
+        for (const file of fs.readdirSync(directory)) {
+            if (!isWebRollFile(file)) continue;
             const name = file.slice(0, -3);
             if (system !== undefined && name !== system) continue;
             try {
                 const pack = require(path.join(directory, file));
-                if (isWebRoll(pack)) yield { name, pack };
+                if (isWebRoll(pack) && pack.discordCommand.length > 0) yield { name, pack };
             } catch {
                 console.warn('[Web Server] Failed to load roll system', name);
             }
@@ -64,4 +65,4 @@ function registerRollSystems(www, { rejectIfApiRateLimited, resolveWwwLocale, di
     });
 }
 
-module.exports = { registerRollSystems, webRollFiles, isWebRoll };
+module.exports = { registerRollSystems, isWebRollFile, isWebRoll };

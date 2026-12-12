@@ -10,8 +10,8 @@
 | [#470](https://github.com/hktrpg/TG.line.Discord.Roll.Bot/issues/470) | Gateway 預取的 `reply_to` 在寫入 TXT 時遺失。現時會從 Discord 訊息參照取回原文，顯示回覆對象及首行。原訊息已刪除或無法讀取時保留回覆正文。 | 以實際 Worker 產生的 TXT 檔驗證有、無時間兩種模式。沒有讀取實際頻道。 |
 | [#1037](https://github.com/hktrpg/TG.line.Discord.Roll.Bot/issues/1037) | 連線重試可能等待自己的 Promise。並發請求現共用同一條重試流程，首次成功會發出連線通知，重連保留其他模組的監聽器。 | 假時鐘模擬離線、同時連線、恢復及再次連線，首次訂閱只觸發一次。未逐一登入各平台。 |
 | [#1044](https://github.com/hktrpg/TG.line.Discord.Roll.Bot/issues/1044) | 首次連線與重連沿用同一 `mongoURL`。錯誤日誌遮蓋 MongoDB URI。 | 本機 TLS 測試見下文。 |
-| [#1042](https://github.com/hktrpg/TG.line.Discord.Roll.Bot/issues/1042) | 公開角色卡在對話框載入前嘗試掛載。私人卡重複登入會累積回應監聽器。改為等待載入、使用 `socketManager` 及清除逾時或已完成的監聽器。 | Chrome 146、Vue 3、jQuery、本機 Socket.IO 及模擬資料。對話框延遲 450 ms，原版公開清單未掛載，私人卡登入兩次收到三次回應。修正後兩頁均能載入清單，兩次登入處理兩次，斷線重連後每次擲骰只送出一次。Bootstrap 對話框及翻譯使用替身。 |
-| [#1045](https://github.com/hktrpg/TG.line.Discord.Roll.Bot/issues/1045) | 測試時移除兩處 `unsafe-eval`，公開和私人角色卡都出現 `script-src` 拒絕動態編譯的錯誤，Vue 無法完成掛載。 | 保留現有 CSP。建議先預編譯頁面內的 Vue 模板，再用 runtime-only 版本重試兩頁和其他 Vue 頁面。這次未能在嚴格 CSP 下完成登入及擲骰。 |
+| [#1042](https://github.com/hktrpg/TG.line.Discord.Roll.Bot/issues/1042) | 公開角色卡在對話框載入前嘗試掛載。私人卡重複登入會累積回應監聽器。改為等待載入、使用 `socketManager` 及清除逾時或已完成的監聽器。 | Chrome 146、Vue 3、jQuery、本機 Socket.IO 及模擬資料。對話框延遲 450 ms，原版公開清單未掛載，私人卡登入兩次收到三次回應。修正後兩頁均能載入清單，兩次登入處理兩次，斷線重連後每次擲骰只送出一次。首次檢查使用模擬翻譯及對話框，後續自動測試使用實際翻譯程式。 |
+| [#1045](https://github.com/hktrpg/TG.line.Discord.Roll.Bot/issues/1045) | 原版移除兩處 `unsafe-eval` 後，公開和私人角色卡都出現 `script-src` 拒絕動態編譯的錯誤，Vue 無法完成掛載。 | 兩頁改用預編譯模板及 Vue runtime。實際瀏覽器測試已通過，沒有 eval 違規，其他頁面維持原有 CSP。 |
 | [#1043](https://github.com/hktrpg/TG.line.Discord.Roll.Bot/issues/1043) | 加入可選的 Gitleaks 暫存區檢查。 | 臨時 Git 儲存庫容許普通提交，攔截僅留在暫存區的合成樣本，輸出不包含樣本。安裝方式見下文。 |
 
 兩個 issue 的相關程式只存在於指定來源分支。各自保留原有基準，主線修復分支沒有引入這兩套功能。
@@ -33,6 +33,28 @@
 | 8. 載入成本 | 抽出 Discord 頭像 helper，延遲載入 token 圖像依賴。兩版各五個全新 Node 程序，用 `--expose-gc` 量度載入 `roll/token` 並呼叫 `prefixs()` 的中位數。時間由 652 降至 468 ms，RSS 增量由 59 降至 38 MiB，heap 增量由 23 降至 15 MiB。只適用於此測試，未量度整個 Gateway 或 Worker，未全面分拆 metadata。 |
 | 9. 連線預算 | 預設 Mongoose 每程序最少 1、最多 5，按總額 100 除以 20 個 cluster 計算。載入排程模組時 Agenda 另有 client，最少 5、最多 50。停止處理 job 仍可能需要查詢或寫入。未依推算改動連線池，尚欠實際程序數目、連線使用量和等候時間。 |
 | 10. 觀測 | 已分拆排空及頭像功能。仍需按指令和執行模式量度 p95、排隊時間及 fallback 原因，並串連 requestId。未做正式流量測試。 |
+
+## 角色卡 CSP 與瀏覽器重測
+
+角色卡頁使用 [Vue runtime-only](https://vuejs.org/guide/scaling-up/tooling.html#note-on-in-browser-template-compilation)。網頁程序首次提供 `/common/card-render.js` 時會編譯儲存庫內固定的主卡和選卡清單模板，將結果連同 Vue runtime 保留在記憶體。請求參數、使用者及卡片資料不參與編譯。更新兩份模板時須重新啟動網頁程序及刷新頁面。
+
+- `/card`、`/publiccard` 及對應的 card、card2、publiccard、publiccard2 子域根路徑共用同一個回應函式。角色卡回應的 `script-src` 和 `script-src-elem` 均移除了 `unsafe-eval`，仍允許原有的行內腳本。沒有對全站套用相同變更。
+- 執行 `yarn install --frozen-lockfile` 後，以 `yarn test:card-csp` 啟動本機測試。需有 Puppeteer 可用的 Chrome。使用本機測試資料、實際 Vue、jQuery、Socket.IO、翻譯程式和模擬翻譯詞條。網站頁首及 Bootstrap 彈窗使用替身，非本機的頁面網絡請求受攔截。測試涵蓋 450 ms 延遲、搜尋欄翻譯、兩次私人登入、重連、選卡、點擊擲骰按鈕、回覆數及 CSP 回報。
+- 舊版 Discord 團錄使用 Vue 2。劇場使用另一套 Vue 模板和動態濾鏡運算。這些入口需分別驗證，這次保留原有政策。
+
+## 複合索引唯讀核對
+
+`scripts/compound-indexes-1049.json` 列出 20 個集合合共 32 組索引，當中 5 組為唯一鍵。單元測試核對清單和 Mongoose 實際登記的欄位次序及唯一性。工具不載入會自動管理索引的 Bot 啟動程式。
+
+| 指令 | 作用 |
+| --- | --- |
+| `node scripts/audit-compound-indexes.js` | 預覽目標清單，不連線。 |
+| `node scripts/audit-compound-indexes.js --read` | 按集合列出現有索引的鍵及選項摘要，標示已存在、缺少、集合未建立或選項需覆核。 |
+| `node scripts/audit-compound-indexes.js --read --duplicates` | 額外統計複合唯一鍵的重複組、超額文件、缺值和陣列文件，沒有輸出逐筆資料。 |
+
+讀取時用獨立的 `HKTRPG_INDEX_AUDIT_URI` 指向指定資料庫，使用唯讀帳戶。工具沒有沿用 `mongoURL`。重複資料統計可能掃描全個集合，逐項執行，每項限時 10 秒，禁止磁碟暫存。報告以非稀疏純量唯一鍵為基準，陣列、特殊排序規則或部分索引需人手覆核。錯誤或逾時代表未完成。工具不提供寫入模式，退出成功只代表已讀取報告。
+
+本機以臨時 MongoDB 的命令監聽驗證核對階段只有 `listCollections`、`listIndexes` 和 `aggregate`。正式資料庫尚未執行。實際建立索引前仍須逐項確認重複資料處理方式、建立次序、負載及回復計劃。
 
 ## MongoDB 設定與離線重測
 
@@ -56,7 +78,9 @@ node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand --no-co
 
 ## 測試結果
 
-主線修復使用 Windows、Node.js 26.12.1、Mongoose 9.11.4 及本機 MongoDB 8.2.1。一般 Jest 測試通過 187 組、2,282 項和 3 個快照。預設跳過的 21 項啟動後測試另以臨時 MongoDB 全部通過。完整並行執行時 Jest 曾強制結束一個工作程序，原因未確認。針對有修改的 12 組測試以 `--detectOpenHandles` 重跑，115 項通過，未報告未關閉資源。DNS 相關測試模擬公開及 loopback 位址，未驗證實際 Discord CDN 連通性。Git worktree 的版本讀取亦已修正，會在共用 Git 目錄尋找分支參照。
+主線修復使用 Windows、Node.js 26.12.1、Mongoose 9.11.4 及本機 MongoDB 8.2.1。一般 Jest 測試通過 189 組、2,288 項和 3 個快照。預設跳過的 21 項啟動後測試另以臨時 MongoDB 全部通過，兩次合計 2,309 項。首輪出現工作程序強制退出警告。完整串行檢測找出自動完成測試的定時清理及 MongoDB 降級恢復計時器，已分別清理和取消過期排程。修復後完整並行重測沒有再出現警告。六組相關測試以 `--detectOpenHandles` 重跑，63 項通過，沒有報告未關閉資源。
+
+以獨立目錄執行 `yarn install --frozen-lockfile --ignore-scripts` 驗證鎖檔。安裝器仍會提示既有強制指定的套件版本和部分依賴要求不符。以新安裝套件在本機 `NODE_ENV=production` 重跑 Chromium 及索引核對 CLI 亦通過，並未啟動正式服務。DNS 相關測試模擬公開及 loopback 位址，未驗證實際 Discord CDN 連通性。Git worktree 的版本讀取亦已修正，會在共用 Git 目錄尋找分支參照。
 
 兩個獨立來源分支另行測試。Discord 團錄 5 組共 19 項通過，WhatsApp 9 項及通知 shell 測試通過。三個修復分支的改動均通過 ESLint 錯誤檢查及 Gitleaks 暫存區掃描。
 

@@ -3052,6 +3052,11 @@
     "error": "发生错误",
     "autocomplete_no_results": "找不到相关的PF2E资料"
   },
+  "anydice": {
+    "game_name": "【骰子概率】.anydice",
+    "mean": "期望值",
+    "help": ".anydice 2d6+1 计算各点数概率及期望值。\n.anydice 4d6kh3 保留最高三颗。\n.anydice 1d100 atmost 2 查 ≤ 的第 2 页，atleast 查 ≥。每页 20 个点数。最多 20 颗、每颗 100 面，kh 每组最多 10 颗 20 面。"
+  },
   "fate": {
     "game_name": "【命运Fate】 .4df(m|-)(加值)",
     "help": "【🎲命运Fate骰系统】\n╭────── 🎯骰子说明 ──────\n│ 命运骰(Fate Dice)组成:\n│ 　• ⊞ 「＋」两面 (+1)\n│ 　• ⊟ 「－」两面 (-1)\n│ 　• ▉ 空白两面 (0)\n│\n├────── 🎲掷骰指令 ──────\n│ 基本指令:\n│ 　• .4df - 掷四颗命运骰\n│\n│ 加入修正值:\n│ 　• .4df3   → 结果+3\n│ 　• .4df+3  → 结果+3\n│ 　• .4dfm4  → 结果-4\n│ 　• .4df-4  → 结果-4\n╰──────────────",

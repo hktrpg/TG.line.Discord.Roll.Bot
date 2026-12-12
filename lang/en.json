@@ -3051,6 +3051,11 @@
     "error": "An error occurred.",
     "autocomplete_no_results": "No matching PF2E entries found"
   },
+  "anydice": {
+    "game_name": "【Dice probabilities】.anydice",
+    "mean": "Mean",
+    "help": ".anydice 2d6+1 shows exact probabilities and the mean.\n.anydice 4d6kh3 keeps the highest three.\n.anydice 1d100 atmost 2 shows page 2 for ≤. Use atleast for ≥. 20 totals per page. Up to 20 dice with 100 sides, kh groups up to 10 dice with 20 sides."
+  },
   "fate": {
     "game_name": "【Fate】 .4df(m|-)(modifier)",
     "help": "【🎲 Fate Dice System】\n╭────── 🎯 Dice ──────\n│ Fate dice (4dF):\n│ 　• ⊞ +1 (two faces)\n│ 　• ⊟ −1 (two faces)\n│ 　• ▉ 0 (two faces)\n│\n├────── 🎲 Commands ──────\n│ • .4df — roll four Fate dice\n│\n│ Modifiers:\n│ 　• .4df3 / .4df+3 → +3\n│ 　• .4dfm4 / .4df-4 → −4\n╰──────────────",

@@ -116,11 +116,8 @@ if (process.env.mongoURL) {
                 default: Date.now
             }
         }]
-    }, {
-        indexes: [
-            { groupid: 1, SwitchV2: 1 }
-        ]
-    }));
+    })
+        .index({ groupid: 1, SwitchV2: 1 }));
 
     models.trpgLevelSystemMember = mongoose.model('trpgLevelSystemMember', new Schema({
         groupid: { type: String, index: true },
@@ -138,13 +135,9 @@ if (process.env.mongoURL) {
             type: Date,
             default: Date.now
         }
-    }, {
-        // Compound indexes: findOne({ groupid, userid }) and ranking countDocuments({ groupid, EXP: { $gt } })
-        indexes: [
-            { groupid: 1, userid: 1 },
-            { groupid: 1, EXP: -1 }
-        ]
-    }));
+    })
+        .index({ groupid: 1, userid: 1 })
+        .index({ groupid: 1, EXP: -1 }));
 
     models.trpgDarkRolling = mongoose.model('trpgDarkRolling', new Schema({
         groupid: { type: String, index: true },
@@ -213,14 +206,11 @@ if (process.env.mongoURL) {
         /** Platform for Patreon slots (discord/telegram/…); empty for legacy/manual VIP */
         platform: { type: String, default: '', index: true },
         switch: { type: Boolean, default: true }
-    }, {
-        indexes: [
-            { gpid: 1, id: 1 },
-            { id: 1, gpid: 1 },
-            { id: 1, notes: 1, platform: 1 },
-            { gpid: 1, notes: 1, platform: 1 }
-        ]
-    }));
+    })
+        .index({ gpid: 1, id: 1 })
+        .index({ id: 1, gpid: 1 })
+        .index({ id: 1, notes: 1, platform: 1 })
+        .index({ gpid: 1, notes: 1, platform: 1 }));
 
     models.codelist = mongoose.model('codelist', new Schema({
         code: { type: String, index: true },
@@ -264,11 +254,6 @@ if (process.env.mongoURL) {
             name: String,
             switch: { type: Boolean, default: true }
         }]
-    }, {
-        indexes: [
-            { keyHash: 1 },
-            { patreonName: 1 }
-        ]
     }));
 
     models.characterGpSwitch = mongoose.model('characterGpSwitch', new Schema({
@@ -276,11 +261,8 @@ if (process.env.mongoURL) {
         id: { type: String, index: true },
         name: String,
         cardId: { type: String, index: true }
-    }, {
-        indexes: [
-            { id: 1, cardId: 1 }
-        ]
-    }));
+    })
+        .index({ id: 1, cardId: 1 }));
 
     models.accountPW = mongoose.model('accountPW', new Schema({
         id: { type: String, index: true },
@@ -293,11 +275,8 @@ if (process.env.mongoURL) {
             botname: String,
             titleName: String
         }]
-    }, {
-        indexes: [
-            { 'channel.id': 1, 'channel.botname': 1 }
-        ]
-    }));
+    })
+        .index({ 'channel.id': 1, 'channel.botname': 1 }));
 
     // Production has autoIndex off — ensure the sparse unique index exists at boot.
     // Old non-unique userName_1 (same name, different options) is dropped and replaced.
@@ -339,11 +318,8 @@ if (process.env.mongoURL) {
         id: String,
         botname: String,
         titleName: String
-    }, {
-        indexes: [
-            { id: 1, botname: 1 }
-        ]
-    }));
+    })
+        .index({ id: 1, botname: 1 }));
 
     models.chatRoom = mongoose.model('chatRoom', new Schema({
         name: { type: String, required: true, maxlength: 50, trim: true },
@@ -440,12 +416,9 @@ if (process.env.mongoURL) {
         skillResult: Number,
         skillPerStyle: String,
         userName: String
-    }, {
-        indexes: [
-            { groupID: 1, userID: 1 },
-            { userID: 1, date: -1 }
-        ]
-    }));
+    })
+        .index({ groupID: 1, userID: 1 })
+        .index({ userID: 1, date: -1 }));
 
     models.agendaAtHKTRPG = mongoose.model('agendaAtHKTRPG', new Schema({
         name: { type: String, index: true },
@@ -456,33 +429,23 @@ if (process.env.mongoURL) {
         lastModifiedBy: String,
         roleName: String,
         imageLink: String
-    }, { 
-        collection: "agendaAtHKTRPG",
-        indexes: [
-            { name: 1, nextRunAt: 1, priority: -1, lockedAt: 1, disabled: 1 },
-            { nextRunAt: 1, lockedAt: 1, disabled: 1 },
-            { name: 1, disabled: 1, lockedAt: 1 }
-        ]
-    }));
+    }, { collection: "agendaAtHKTRPG" })
+        .index({ name: 1, nextRunAt: 1, priority: -1, lockedAt: 1, disabled: 1 })
+        .index({ nextRunAt: 1, lockedAt: 1, disabled: 1 })
+        .index({ name: 1, disabled: 1, lockedAt: 1 }));
 
     models.firstTimeMessage = mongoose.model('firstTimeMessage', new Schema({
         userID: String,
         botname: String
-    }, {
-        indexes: [
-            { userID: 1, botname: 1, unique: true }
-        ]
-    }));
+    })
+        .index({ userID: 1, botname: 1 }, { unique: true }));
 
     models.botLocale = mongoose.model('botLocale', new Schema({
         scope: { type: String, enum: ['group', 'user'], required: true },
         scopeId: { type: String, required: true },
         locale: { type: String, default: DEFAULT_BOT_LOCALE, maxlength: 10 }
-    }, {
-        indexes: [
-            { scope: 1, scopeId: 1, unique: true }
-        ]
-    }));
+    })
+        .index({ scope: 1, scopeId: 1 }, { unique: true }));
 
     // Opt-in Discord cluster respawn schedule (.root schedule). Singleton via key.
     models.discordRespawnSchedule = mongoose.model('discordRespawnSchedule', new Schema({
@@ -499,11 +462,8 @@ if (process.env.mongoURL) {
         userID: { type: String, index: true },
         botname: { type: String, index: true },
         switch: Boolean
-    }, {
-        indexes: [
-            { userID: 1, botname: 1 }
-        ]
-    }));
+    })
+        .index({ userID: 1, botname: 1 }));
 
     models.myName = mongoose.model('myName', new Schema({
         userID: { type: String, index: true },
@@ -517,12 +477,8 @@ if (process.env.mongoURL) {
         userID: { type: String, required: true },
         groupID: { type: String, required: true },
         myNameID: { type: Schema.Types.ObjectId, required: true }
-    }, {
-        timestamps: true,
-        indexes: [
-            { userID: 1, groupID: 1, unique: true }
-        ]
-    }));
+    }, { timestamps: true })
+        .index({ userID: 1, groupID: 1 }, { unique: true }));
 
     models.whatsapp = mongoose.model('whatsapp', new Schema({
         sessionData: { type: String, index: true },
@@ -537,42 +493,30 @@ if (process.env.mongoURL) {
             roleID: String,
             emoji: String,
         }]
-    }, {
-        indexes: [
-            { groupid: 1, messageID: 1 }
-        ]
-    }));
+    })
+        .index({ groupid: 1, messageID: 1 }));
 
     models.roleInvites = mongoose.model('roleInvites', new Schema({
         roleID: { type: String, index: true },
         invitesLink: String,
         groupid: { type: String, index: true },
         serial: { type: Number, index: true }
-    }, {
-        indexes: [
-            { groupid: 1, roleID: 1 }
-        ]
-    }));
+    })
+        .index({ groupid: 1, roleID: 1 }));
 
     models.translateChannel = mongoose.model('translateChannel', new Schema({
         groupid: { type: String, index: true },
         channelid: { type: String, index: true },
         switch: Boolean
-    }, {
-        indexes: [
-            { groupid: 1, channelid: 1 }
-        ]
-    }));
+    })
+        .index({ groupid: 1, channelid: 1 }));
 
     models.bcdiceRegedit = mongoose.model('bcdiceRegedit', new Schema({
         botname: String,
         channelid: { type: String, index: true },
         trpgId: String
-    }, {
-        indexes: [
-            { botname: 1, channelid: 1 }
-        ]
-    }));
+    })
+        .index({ botname: 1, channelid: 1 }));
 
     models.multiServer = mongoose.model('multiServer', new Schema({
         channelid: { type: String, index: true },
@@ -581,12 +525,9 @@ if (process.env.mongoURL) {
         channelName: String,
         guildID: { type: String, index: true },
         botname: { type: String, index: true }
-    }, {
-        indexes: [
-            { channelid: 1, botname: 1 },
-            { guildID: 1, channelid: 1 }
-        ]
-    }));
+    })
+        .index({ channelid: 1, botname: 1 })
+        .index({ guildID: 1, channelid: 1 }));
 
     models.story = mongoose.model('story', new Schema({
         ownerID: { type: String, required: true, index: true },
@@ -598,12 +539,8 @@ if (process.env.mongoURL) {
         startPermission: { type: String, enum: ['AUTHOR_ONLY', 'GROUP_ONLY', 'ANYONE'], default: 'AUTHOR_ONLY', index: true },
         allowedGroups: [String],
         isActive: { type: Boolean, default: true },
-    }, {
-        timestamps: true,
-        indexes: [
-            { ownerID: 1, alias: 1, unique: true }
-        ]
-    }));
+    }, { timestamps: true })
+        .index({ ownerID: 1, alias: 1 }, { unique: true }));
 
     models.storyRun = mongoose.model('storyRun', new Schema({
         story: { type: Schema.Types.ObjectId, ref: 'story', index: true },
@@ -638,15 +575,11 @@ if (process.env.mongoURL) {
         stPollLastMessageId: { type: String, index: true },
         stPollLastStartedAt: { type: Date, index: true },
         stPollNoVoteStreak: { type: Number, default: 0 },
-    }, {
-        timestamps: true,
-        indexes: [
-            { story: 1, createdAt: -1 },
-            { groupID: 1, createdAt: -1 },
-            { starterID: 1, createdAt: -1 },
-            { channelID: 1, isEnded: 1 }
-        ]
-    }));
+    }, { timestamps: true })
+        .index({ story: 1, createdAt: -1 })
+        .index({ groupID: 1, createdAt: -1 })
+        .index({ starterID: 1, createdAt: -1 })
+        .index({ channelID: 1, isEnded: 1 }));
 
     models.forwardedMessage = mongoose.model('forwardedMessage', new Schema({
         userId: { type: String, required: true, index: true },
@@ -657,12 +590,9 @@ if (process.env.mongoURL) {
         characterName: { type: String, required: true },
         forwardedAt: { type: Date, default: Date.now },
         fixedId: { type: Number, required: true }
-    }, {
-        indexes: [
-            { userId: 1, fixedId: 1, unique: true },
-            { userId: 1, sourceMessageId: 1 }
-        ]
-    }));
+    })
+        .index({ userId: 1, fixedId: 1 }, { unique: true })
+        .index({ userId: 1, sourceMessageId: 1 }));
 
     const myNameRecordSchema = new Schema({
         groupID: { type: String, required: true, index: true },

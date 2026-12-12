@@ -11,7 +11,7 @@ async function globalSetup() {
     try {
         // Check if we should use real MongoDB (for production testing)
         if (process.env.USE_REAL_MONGODB === 'true' && process.env.mongoURL) {
-            console.log('🗄️  Using real MongoDB for tests:', process.env.mongoURL);
+            console.log('Using configured MongoDB for tests');
             return;
         }
 
@@ -28,7 +28,6 @@ async function globalSetup() {
         globalThis.__MONGOSERVER__ = mongoServer;
 
         console.log('✅ In-memory MongoDB server started successfully');
-        console.log('📍 MongoDB URI:', mongoUri);
 
     } catch (error) {
         console.error('❌ Failed to start in-memory MongoDB server:', error);

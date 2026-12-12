@@ -86,4 +86,50 @@ describe("db-connector", () => {
         expect(restarted).toBe(false);
         expect(connector.checkHealth()).toHaveProperty("isShuttingDown", true);
     });
+
+    test.each([[undefined, false], ['', false], ['true', true], ['false', false]])(
+        'offline retry shares one connection and keeps TLS options with MONGODB_AUTO_INDEX=%s', async (value, expected) => {
+            jest.useFakeTimers();
+            const { EventEmitter } = require('node:events');
+            const uri = 'mongodb://localhost/fixture?tls=true&tlsCAFile=test-ca.pem';
+            process.env = { ...originalEnv, mongoURL: uri, DEBUG: 'false' };
+            if (value === undefined) delete process.env.MONGODB_AUTO_INDEX;
+            else process.env.MONGODB_AUTO_INDEX = value;
+            const connection = Object.assign(new EventEmitter(), {
+                readyState: 0, getClient: () => ({ topology: new EventEmitter() })
+            });
+            const logs = jest.spyOn(console, 'error').mockImplementation(() => {});
+            const connect = jest.fn().mockRejectedValueOnce(new Error('ECONNREFUSED mongodb://fixture:private@localhost/fixture'))
+                .mockImplementation(async () => { connection.readyState = 1; });
+            jest.doMock('mongoose', () => ({ set: jest.fn(), connection, connect }));
+            jest.doMock('recachegoose', () => jest.fn());
+            const connector = require('../modules/db/connector');
+            try {
+                const initialized = jest.fn();
+                connector.connectionEmitter.once('connected', initialized);
+                const external = jest.fn();
+                connection.on('reconnected', external);
+                const waiting = Promise.all([connector.connect(), connector.connect()]);
+                await jest.advanceTimersByTimeAsync(5000);
+                expect(connect).toHaveBeenCalledTimes(2);
+                expect(JSON.stringify(logs.mock.calls)).not.toContain('fixture:private');
+                expect(await waiting).toEqual([true, true]);
+                connection.readyState = 0;
+                await connector.restart();
+                expect(connect).toHaveBeenCalledTimes(3);
+                for (const [url, options] of connect.mock.calls) {
+                    expect(url).toBe(uri);
+                    expect(options.autoIndex).toBe(expected);
+                    expect(options.tlsAllowInvalidCertificates).toBeUndefined();
+                }
+                expect(connection.listenerCount('connected')).toBe(1);
+                connection.emit('reconnected');
+                expect(external).toHaveBeenCalledTimes(1);
+                expect(initialized).toHaveBeenCalledTimes(1);
+            } finally {
+                logs.mockRestore();
+                connector.notifyShuttingDown();
+                jest.useRealTimers();
+            }
+        });
 });

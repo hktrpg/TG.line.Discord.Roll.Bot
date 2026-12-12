@@ -49,6 +49,15 @@ describe("records security and connection safeguards", () => {
         expect(result).toEqual([]);
     });
 
+    test.each([null, undefined, '', '  '])('invalid groupid %p never reaches an upsert', async groupid => {
+        setupMocks();
+        const records = require('../modules/db/records');
+        const model = require('../modules/db/schema').groupSetting;
+        await expect(records.updateRecord('groupSetting', { groupid }, {}, { upsert: true }))
+            .rejects.toThrow(/Invalid groupId/);
+        expect(model.findOneAndUpdate).not.toHaveBeenCalled();
+    });
+
     test("chatRoomPush rejects suspicious script payloads", async () => {
         setupMocks();
         const records = require("../modules/db/records.js");
@@ -58,5 +67,32 @@ describe("records security and connection safeguards", () => {
             msg: "<script>alert(1)</script>",
             roomNumber: "room-1"
         })).rejects.toThrow("Invalid chat message");
+    });
+
+    test("forward lookups immediately see target changes and deletion across all query shapes", async () => {
+        setupMocks();
+        const records = require("../modules/db/records");
+        const model = require("../modules/db/schema").forwardedMessage;
+        let row = { userId: 'u', fixedId: 2, sourceMessageId: 'm', target: 'old' };
+        model.findOne.mockImplementation(() => Object.assign(Promise.resolve(row), {
+            sort: async () => row
+        }));
+        model.findOneAndDelete.mockImplementation(async () => {
+            const previous = row;
+            row = null;
+            return previous;
+        });
+        const readAll = () => Promise.all([
+            records.findForwardedMessage({ userId: 'u' }),
+            records.findForwardedMessage({ sourceMessageId: 'm' }),
+            records.findForwardedMessage({ userId: 'u', sourceMessageId: 'm' }),
+            records.findForwardedMessage({ userId: 'u', fixedId: 2 }),
+            records.findForwardedMessage({ userId: 'u' }, { sort: { fixedId: -1 } })
+        ]);
+        expect(await readAll()).toEqual(Array(5).fill(row));
+        row = { ...row, target: 'new' };
+        expect(await readAll()).toEqual(Array(5).fill(row));
+        await records.deleteForwardedMessage({ userId: 'u', fixedId: 2 });
+        expect(await readAll()).toEqual(Array(5).fill(null));
     });
 });

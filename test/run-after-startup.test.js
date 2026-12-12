@@ -39,15 +39,18 @@ describe('Records Module - Post-Startup Integration Test', () => {
 
         // Wait for database connection if needed (with timeout)
         if (dbConnector.waitForConnection) {
+            let connectionTimer;
             try {
                 await Promise.race([
                     dbConnector.waitForConnection(),
-                    new Promise((_, reject) => 
-                        setTimeout(() => reject(new Error('Connection timeout')), 10_000)
-                    )
+                    new Promise((_, reject) => {
+                        connectionTimer = setTimeout(() => reject(new Error('Connection timeout')), 10_000);
+                    })
                 ]);
             } catch {
                 console.warn('[Test] Database connection timeout, continuing with tests');
+            } finally {
+                clearTimeout(connectionTimer);
             }
         }
     }, 30_000); // 30 second timeout for initialization
@@ -214,16 +217,18 @@ describe('Records Module - Post-Startup Integration Test', () => {
     });
 
     describeFn('Promise Pattern Verification', () => {
-        testFn('should return Promise from get method', () => {
+        testFn('should return Promise from get method', async () => {
             const result = records.get('block');
             expect(result).toBeInstanceOf(Promise);
+            await result;
         });
 
-        testFn('should return Promise from updateRecord method', () => {
+        testFn('should return Promise from updateRecord method', async () => {
             const query = { groupid: 'test' };
             const update = { $set: { test: 'value' } };
             const result = records.updateRecord('block', query, update);
             expect(result).toBeInstanceOf(Promise);
+            await result;
         });
 
         testFn('should not have callback parameter in method signatures', () => {

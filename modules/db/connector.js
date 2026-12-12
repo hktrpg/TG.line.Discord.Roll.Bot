@@ -31,7 +31,7 @@ const config = {
     bufferTimeoutMS: 30_000,    // 30s - wait longer for connection before "buffering timed out" (default 10s)
     w: 1,                        // Write concern: 1 (local MongoDB, no replica set) - Changed from 'majority'
     retryWrites: true,          // Enable write retries
-    autoIndex: process.env.DEBUG  // Enable auto-indexing only in debug mode
+    autoIndex: String(process.env.MONGODB_AUTO_INDEX || '').trim().toLowerCase() === 'true'
     // Note: useNewUrlParser and useUnifiedTopology are removed in Mongoose 6+ (now default behavior)
 };
 
@@ -99,6 +99,7 @@ const connectionEmitter = new EventEmitter();
 
 // MongoDB configuration
 mongoose.set('strictQuery', false);
+mongoose.set('autoIndex', config.autoIndex);
 // Wait longer for connection before "buffering timed out" (Mongoose default 10s)
 if (config.bufferTimeoutMS != null) {
     mongoose.set('bufferTimeoutMS', config.bufferTimeoutMS);
@@ -123,6 +124,11 @@ function calculateBackoffTime(attempt) {
         config.maxRetryInterval
     );
     return backoffTime + Math.random() * 1000; // Add random jitter
+}
+
+// Log driver diagnostics without serializing the URI, options or nested driver objects.
+function describeDbError(error) {
+    return String(error?.message || error).replaceAll(/mongodb(?:\+srv)?:\/\/[^\s]+/gi, '[MongoDB URI]');
 }
 
 // Classify MongoDB errors to determine if they are permanent or temporary
@@ -185,7 +191,18 @@ function classifyMongoDBError(error) {
 }
 
 // Establish connection - Force only one connection, support multi-shard sharing
-async function connect(retries = 0) {
+async function connect() {
+    if (isShutdownGateActive('connect')) throw new Error('Shutdown in progress, connect aborted');
+    // Concurrent callers follow one retry chain. An internal retry must never await itself.
+    if (!sharedConnectionPromise) {
+        sharedConnectionPromise = connectAttempt(0).finally(() => {
+            sharedConnectionPromise = null;
+        });
+    }
+    return sharedConnectionPromise;
+}
+
+async function connectAttempt(retries) {
     if (isShutdownGateActive('connect')) {
         throw new Error('Shutdown in progress, connect aborted');
     }
@@ -201,18 +218,6 @@ async function connect(retries = 0) {
         console.log('[db-connector] Connection in cooldown period, waiting...');
         await new Promise(resolve => setTimeout(resolve, 5000));
         connectionCooldown = false;
-    }
-
-    // If there's an ongoing connection attempt, return that Promise
-    if (sharedConnectionPromise) {
-        console.log('[db-connector] Waiting for existing connection attempt...');
-        try {
-            await sharedConnectionPromise;
-            return mongoose.connection.readyState === 1;
-        } catch {
-            console.log('[db-connector] Existing connection attempt failed, will retry...');
-            sharedConnectionPromise = null;
-        }
     }
 
     // If connecting, wait for connection to complete
@@ -232,7 +237,7 @@ async function connect(retries = 0) {
 
             mongoose.connection.once('error', (connectionError) => {
                 clearTimeout(timeout);
-                console.error('MongoDB connection failed while waiting:', connectionError.message);
+                console.error('MongoDB connection failed while waiting:', describeDbError(connectionError));
                 isConnected = false;
                 reject(connectionError);
             }).on('error', () => {
@@ -241,201 +246,177 @@ async function connect(retries = 0) {
         });
     }
 
-    // Create shared connection Promise
-    sharedConnectionPromise = (async () => {
-        try {
-            connectionAttempts++;
-            // Track start time for total retry time limit
-            if (!connectionStartTime) {
-                connectionStartTime = Date.now();
-            }
+    try {
+        connectionAttempts++;
+        // Track start time for total retry time limit
+        if (!connectionStartTime) {
+            connectionStartTime = Date.now();
+        }
 
-            if (connectionAttempts > 1) {
-                console.log(`[db-connector] Attempting to connect to MongoDB (Attempt ${connectionAttempts}) - ReadyState: ${mongoose.connection.readyState}`);
-            }
+        if (connectionAttempts > 1) {
+            console.log(`[db-connector] Attempting to connect to MongoDB (Attempt ${connectionAttempts}) - ReadyState: ${mongoose.connection.readyState}`);
+        }
 
-            // Only create new connection when truly disconnected
-            if (mongoose.connection.readyState === 0) { // disconnected
-                await mongoose.connect(config.mongoUrl, {
-                    connectTimeoutMS: config.connectTimeout,
-                    socketTimeoutMS: config.socketTimeout,
-                    serverSelectionTimeoutMS: config.serverSelectionTimeout,
-                    maxPoolSize: config.poolSize,
-                    minPoolSize: config.minPoolSize,
-                    heartbeatFrequencyMS: config.heartbeatInterval,
-                    maxIdleTimeMS: config.maxIdleTimeMS,
-                    bufferCommands: config.bufferCommands,
-                    w: config.w,
-                    retryWrites: config.retryWrites,
-                    autoIndex: config.autoIndex
-                    // Note: useNewUrlParser and useUnifiedTopology removed (default in Mongoose 6+)
-                });
-            } else if (mongoose.connection.readyState === 3) { // disconnecting
-                console.log('[db-connector] Waiting for disconnect to complete before reconnecting...');
-                // Wait for disconnect to complete, then create new connection
-                await new Promise(resolve => {
-                    const checkState = () => {
-                        if (mongoose.connection.readyState === 0) {
-                            resolve();
-                        } else {
-                            setTimeout(checkState, 100);
-                        }
-                    };
-                    checkState();
-                });
+        if (mongoose.connection.readyState === 3) { // disconnecting
+            console.log('[db-connector] Waiting for disconnect to complete before reconnecting...');
+            // Wait for disconnect to complete, then create new connection
+            await new Promise(resolve => {
+                const checkState = () => {
+                    if (mongoose.connection.readyState === 0) {
+                        resolve();
+                    } else {
+                        setTimeout(checkState, 100);
+                    }
+                };
+                checkState();
+            });
 
-                console.log('[db-connector] Reconnecting after disconnect...');
-                await mongoose.connect(config.mongoUrl, {
-                    connectTimeoutMS: config.connectTimeout,
-                    socketTimeoutMS: config.socketTimeout,
-                    serverSelectionTimeoutMS: config.serverSelectionTimeout,
-                    maxPoolSize: config.poolSize,
-                    minPoolSize: config.minPoolSize,
-                    heartbeatFrequencyMS: config.heartbeatInterval,
-                    maxIdleTimeMS: config.maxIdleTimeMS,
-                    bufferCommands: config.bufferCommands,
-                    w: config.w,
-                    retryWrites: config.retryWrites,
-                    autoIndex: config.autoIndex
-                    // Note: useNewUrlParser and useUnifiedTopology removed (default in Mongoose 6+)
-                });
-            } else {
-                console.log(`[db-connector] MongoDB connection state is ${mongoose.connection.readyState}, no action needed`);
-                return true;
-            }
+        }
 
-            console.log(`[db-connector] MongoDB connected successfully. Connection state: ${connectionStates[mongoose.connection.readyState]}`);
-            isConnected = true;
-            connectionAttempts = 0;
-            connectionStartTime = null; // Reset retry timer on successful connection
-
-            // Listen for connection events
-            setupConnectionListeners();
-
-            // Setup connection pool monitoring
-            setupPoolMonitoring();
-
+        if (isShutdownGateActive('connect')) throw new Error('Shutdown in progress, connect aborted');
+        if (mongoose.connection.readyState === 0) {
+            await mongoose.connect(config.mongoUrl, {
+                connectTimeoutMS: config.connectTimeout,
+                socketTimeoutMS: config.socketTimeout,
+                serverSelectionTimeoutMS: config.serverSelectionTimeout,
+                maxPoolSize: config.poolSize,
+                minPoolSize: config.minPoolSize,
+                heartbeatFrequencyMS: config.heartbeatInterval,
+                maxIdleTimeMS: config.maxIdleTimeMS,
+                bufferCommands: config.bufferCommands,
+                w: config.w,
+                retryWrites: config.retryWrites,
+                autoIndex: config.autoIndex
+                // Note: useNewUrlParser and useUnifiedTopology removed (default in Mongoose 6+)
+            });
+        } else {
+            console.log(`[db-connector] MongoDB connection state is ${mongoose.connection.readyState}, no action needed`);
             return true;
-        } catch (error) {
-            if (isShuttingDown) throw error;
-            console.error(`MongoDB Connection Error: ${error.message}`);
-            isConnected = false;
+        }
 
-            // Classify the error
-            const errorType = classifyMongoDBError(error);
+        console.log(`[db-connector] MongoDB connected successfully. Connection state: ${connectionStates[mongoose.connection.readyState]}`);
+        isConnected = true;
+        connectionAttempts = 0;
+        connectionStartTime = null; // Reset retry timer on successful connection
 
-            // When shutting down, do not retry closed errors
-            if (isShuttingDown && errorType === 'closed') {
-                throw error;
-            }
+        // First connection completes before our listeners are attached.
+        const firstConnection = !listenersInstalled;
+        setupConnectionListeners();
+        if (firstConnection) connectionEmitter.emit('connected', {
+            isConnected: true, lastConnectionTime: new Date(), reconnectionAttempts: 0
+        });
 
-            // Special handling for authentication errors (permanent)
-            if (errorType === 'permanent') {
-                console.error('MongoDB Permanent Error (will not retry):', error.message);
-                // Reset connection tracking
-                connectionStartTime = null;
-                connectionCooldown = true;
+        // Setup connection pool monitoring
+        setupPoolMonitoring();
 
-                // For permanent errors, wait longer before next attempt
-                const PERMANENT_ERROR_DELAY = 300_000; // 5 minutes
-                setTimeout(() => {
-                    if (isShuttingDown) return;
-                    console.log('[db-connector] Attempting to reconnect after permanent error delay...');
-                    connectionCooldown = false;
-                    connect(0).catch((reconnectError) => {
-                        console.error('[db-connector] Reconnect after permanent error delay failed:', reconnectError?.message || reconnectError);
-                    });
-                }, PERMANENT_ERROR_DELAY);
+        return true;
+    } catch (error) {
+        if (isShuttingDown) throw error;
+        console.error(`MongoDB Connection Error: ${describeDbError(error)}`);
+        isConnected = false;
 
-                throw error;
-            }
+        // Classify the error
+        const errorType = classifyMongoDBError(error);
 
-            // Check total retry time limit
-            const elapsedTime = Date.now() - (connectionStartTime || Date.now());
-            if (elapsedTime > config.maxTotalRetryTime) {
-                console.error(`MongoDB connection failed after ${Math.round(elapsedTime / 1000)} seconds of attempts. Giving up for now.`);
-                connectionStartTime = null;
-                connectionCooldown = true;
+        // When shutting down, do not retry closed errors
+        if (isShuttingDown && errorType === 'closed') {
+            throw error;
+        }
 
-                // Schedule a retry after extended delay
-                const EXTENDED_RETRY_DELAY = 300_000; // 5 minutes
-                setTimeout(() => {
-                    if (isShuttingDown) return;
-                    console.log('[db-connector] Attempting to reconnect after extended delay...');
-                    connectionCooldown = false;
-                    connect(0).catch((reconnectError) => {
-                        console.error('[db-connector] Reconnect after extended delay failed:', reconnectError?.message || reconnectError);
-                    });
-                }, EXTENDED_RETRY_DELAY);
-
-                throw error;
-            }
-
-            // Check retry count limit
-            if (retries < config.maxRetries) {
-                const backoffTime = calculateBackoffTime(retries);
-                console.log(`[db-connector] Retrying connection in ${Math.round(backoffTime / 1000)} seconds... (${retries + 1}/${config.maxRetries}, elapsed: ${Math.round(elapsedTime / 1000)}s)`);
-
-                // Add jitter to prevent thundering herd
-                const jitter = Math.random() * 1000;
-                await new Promise(resolve => setTimeout(resolve, backoffTime + jitter));
-                return connect(retries + 1);
-            }
-
-            console.error(`MongoDB connection failed after ${config.maxRetries} retries and ${Math.round(elapsedTime / 1000)} seconds. Will retry periodically.`);
-            // Set cooldown period
-            connectionCooldown = true;
+        // Special handling for authentication errors (permanent)
+        if (errorType === 'permanent') {
+            console.error('MongoDB Permanent Error (will not retry):', describeDbError(error));
+            // Reset connection tracking
             connectionStartTime = null;
+            connectionCooldown = true;
 
-            // Schedule a retry after extended delay
-            const RETRY_DELAY = 120_000; // 2 minutes (increased from 1 minute)
+            // For permanent errors, wait longer before next attempt
+            const PERMANENT_ERROR_DELAY = 300_000; // 5 minutes
             setTimeout(() => {
                 if (isShuttingDown) return;
-                console.log('[db-connector] Attempting to reconnect to MongoDB after extended delay...');
+                console.log('[db-connector] Attempting to reconnect after permanent error delay...');
                 connectionCooldown = false;
-                connect(0).catch((reconnectError) => {
-                    console.error('[db-connector] Reconnect after retry delay failed:', reconnectError?.message || reconnectError);
+                connect().catch((reconnectError) => {
+                    console.error('[db-connector] Reconnect after permanent error delay failed:', describeDbError(reconnectError));
                 });
-            }, RETRY_DELAY);
+            }, PERMANENT_ERROR_DELAY);
 
-            throw error; // Throw error so Promise rejects
+            throw error;
         }
-    })();
 
-    try {
-        return await sharedConnectionPromise;
-    } finally {
-        // Always clear shared promise after this attempt settles.
-        // Otherwise a resolved promise can be reused forever, and future reconnect attempts
-        // may incorrectly skip creating a new connection when readyState is no longer connected.
-        sharedConnectionPromise = null;
+        // Check total retry time limit
+        const elapsedTime = Date.now() - (connectionStartTime || Date.now());
+        if (elapsedTime > config.maxTotalRetryTime) {
+            console.error(`MongoDB connection failed after ${Math.round(elapsedTime / 1000)} seconds of attempts. Giving up for now.`);
+            connectionStartTime = null;
+            connectionCooldown = true;
+
+            // Schedule a retry after extended delay
+            const EXTENDED_RETRY_DELAY = 300_000; // 5 minutes
+            setTimeout(() => {
+                if (isShuttingDown) return;
+                console.log('[db-connector] Attempting to reconnect after extended delay...');
+                connectionCooldown = false;
+                connect().catch((reconnectError) => {
+                    console.error('[db-connector] Reconnect after extended delay failed:', describeDbError(reconnectError));
+                });
+            }, EXTENDED_RETRY_DELAY);
+
+            throw error;
+        }
+
+        // Check retry count limit
+        if (retries < config.maxRetries) {
+            const backoffTime = calculateBackoffTime(retries);
+            console.log(`[db-connector] Retrying connection in ${Math.round(backoffTime / 1000)} seconds... (${retries + 1}/${config.maxRetries}, elapsed: ${Math.round(elapsedTime / 1000)}s)`);
+
+            // Add jitter to prevent thundering herd
+            const jitter = Math.random() * 1000;
+            await new Promise(resolve => setTimeout(resolve, backoffTime + jitter));
+            return connectAttempt(retries + 1);
+        }
+
+        console.error(`MongoDB connection failed after ${config.maxRetries} retries and ${Math.round(elapsedTime / 1000)} seconds. Will retry periodically.`);
+        // Set cooldown period
+        connectionCooldown = true;
+        connectionStartTime = null;
+
+        // Schedule a retry after extended delay
+        const RETRY_DELAY = 120_000; // 2 minutes (increased from 1 minute)
+        setTimeout(() => {
+            if (isShuttingDown) return;
+            console.log('[db-connector] Attempting to reconnect to MongoDB after extended delay...');
+            connectionCooldown = false;
+            connect().catch((reconnectError) => {
+                console.error('[db-connector] Reconnect after retry delay failed:', describeDbError(reconnectError));
+            });
+        }, RETRY_DELAY);
+
+        throw error; // Throw error so Promise rejects
     }
 }
 
 // Setup connection pool monitoring
+const monitoredPools = new WeakSet();
 function setupPoolMonitoring() {
     const client = mongoose.connection.getClient();
-    if (client.topology) {
+    if (client.topology && !monitoredPools.has(client.topology)) {
+        monitoredPools.add(client.topology);
         client.topology.on('timeout', (event) => {
-            console.warn('[db-connector] MongoDB operation timeout:', event);
+            console.warn('[db-connector] MongoDB operation timeout:', describeDbError(event));
         });
 
         client.topology.on('error', (error) => {
-            console.error('[db-connector] MongoDB topology error:', error);
+            console.error('[db-connector] MongoDB topology error:', describeDbError(error));
         });
     }
 }
 
-// Setup connection listeners
+// One set per Mongoose connection. Preserve listeners registered by other modules.
+let listenersInstalled = false;
 function setupConnectionListeners() {
-    // Remove existing event listeners to avoid duplicate registration
-    mongoose.connection.removeAllListeners('disconnected');
-    mongoose.connection.removeAllListeners('error');
-    mongoose.connection.removeAllListeners('connected');
-    mongoose.connection.removeAllListeners('reconnected');
-    mongoose.connection.removeAllListeners('connecting');
-    mongoose.connection.removeAllListeners('disconnecting');
-
+    if (listenersInstalled) return;
+    listenersInstalled = true;
     mongoose.connection.on('disconnected', handleDisconnect);
     mongoose.connection.on('error', handleError);
     mongoose.connection.on('connected', () => {
@@ -485,7 +466,7 @@ async function restart() {
         }
         return true;
     } catch (error) {
-        console.error('[db-connector] Restart failed:', error);
+        console.error('[db-connector] Restart failed:', describeDbError(error));
         return false;
     }
 }
@@ -522,7 +503,7 @@ async function handleDisconnect() {
             try {
                 await restart();
             } catch (error) {
-                console.error('Reconnection attempt failed:', error);
+                console.error('Reconnection attempt failed:', describeDbError(error));
             } finally {
                 reconnecting = false;
             }
@@ -535,7 +516,7 @@ async function handleDisconnect() {
 // Error handling
 async function handleError(error) {
     if (isShuttingDown) return;
-    console.error('[db-connector] MongoDB connection error:', error);
+    console.error('[db-connector] MongoDB connection error:', describeDbError(error));
     isConnected = false;
 
     // If already reconnecting, skip
@@ -558,7 +539,7 @@ async function handleError(error) {
             try {
                 await restart();
             } catch (error) {
-                console.error('Recovery attempt failed:', error);
+                console.error('Recovery attempt failed:', describeDbError(error));
             } finally {
                 reconnecting = false;
             }
@@ -666,7 +647,7 @@ async function disconnect(options = {}) {
         }
         isConnected = false;
     } catch (error) {
-        console.error('[db-connector] Error during disconnect:', error);
+        console.error('[db-connector] Error during disconnect:', describeDbError(error));
         throw error;
     }
 }
@@ -717,12 +698,12 @@ async function initializeConnection() {
                         console.log('[db-connector] Successfully connected to MongoDB after retries');
                     }
                 } catch (error) {
-                    console.error('[db-connector] Retry connection error:', error);
+                    console.error('[db-connector] Retry connection error:', describeDbError(error));
                 }
             }, config.maxRetryInterval);
         }
     } catch (error) {
-        console.error('[db-connector] Initial connection error:', error);
+        console.error('[db-connector] Initial connection error:', describeDbError(error));
         // Setup periodic retry
         if (isShuttingDown) {
             return;
@@ -746,7 +727,7 @@ async function initializeConnection() {
                     console.log('[db-connector] Successfully connected to MongoDB after retries');
                 }
             } catch (error) {
-                console.error('[db-connector] Retry connection error:', error);
+                console.error('[db-connector] Retry connection error:', describeDbError(error));
             }
         }, config.maxRetryInterval);
     } finally {
@@ -763,7 +744,7 @@ if (!initialized) {
     initialized = true;
     if (!isJestWorker) {
         initializeConnection().catch(error => {
-            console.error('Failed to initialize MongoDB connection:', error);
+            console.error('Failed to initialize MongoDB connection:', describeDbError(error));
         });
     }
 }

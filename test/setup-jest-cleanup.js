@@ -7,6 +7,7 @@
 process.env.NODE_ENV = process.env.NODE_ENV || 'test';
 
 afterAll(async () => {
+	let disconnectTimer;
 	try {
 		const connectorPath = require.resolve('../modules/db/connector.js');
 		if (!require.cache[connectorPath]) return;
@@ -18,10 +19,12 @@ afterAll(async () => {
 		if (typeof connector.disconnect === 'function') {
 			await Promise.race([
 				connector.disconnect(),
-				new Promise((resolve) => setTimeout(resolve, 2000)),
+				new Promise((resolve) => { disconnectTimer = setTimeout(resolve, 2000); }),
 			]);
 		}
 	} catch {
 		// Connector may be the no-mongoURL stub or already closed.
+	} finally {
+		clearTimeout(disconnectTimer);
 	}
 });

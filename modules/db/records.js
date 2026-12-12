@@ -198,7 +198,7 @@ class Records extends EventEmitter {
     async updateRecord(databaseName, query, update, options = {}) {
         try {
             // 🔒 Sanitize groupId if present in query
-            if (query && query.groupid) {
+            if (query && Object.hasOwn(query, 'groupid')) {
                 try {
                     query.groupid = InputValidator.sanitizeGroupId(query.groupid);
                 } catch (error) {
@@ -626,48 +626,10 @@ class Records extends EventEmitter {
     // Forwarded message operations
     async findForwardedMessage(query, options = {}) {
         try {
-            // Generate cache key based on both query and options
-            const cacheKey = `forwardedMessage:${JSON.stringify(query)}:${JSON.stringify(options)}`;
-
-            // Check cache first
-            const cachedMessage = cache.get(cacheKey);
-            if (cachedMessage) {
-                return cachedMessage;
-            }
-
-            // If not in cache, query the database
-            let dbQuery = this.dbOperations.forwardedMessage.schema.findOne(query);
-
-            // Apply sort if provided
-            if (options.sort) {
-                dbQuery = dbQuery.sort(options.sort);
-            }
-
-            const message = await dbQuery;
-
-            // Update cache if message found
-            if (message) {
-                // Update the main cache key
-                cache.set(cacheKey, message);
-
-                // Also update individual lookup caches for consistency
-                if (message.sourceMessageId) {
-                    cache.set(`forwardedMessage:${JSON.stringify({ sourceMessageId: message.sourceMessageId })}`, message);
-                }
-
-                if (message.userId) {
-                    cache.set(`forwardedMessage:${JSON.stringify({ userId: message.userId })}`, message);
-                }
-
-                if (message.userId && message.sourceMessageId) {
-                    cache.set(`forwardedMessage:${JSON.stringify({
-                        userId: message.userId,
-                        sourceMessageId: message.sourceMessageId
-                    })}`, message);
-                }
-            }
-
-            return message;
+            // Routing decisions must reflect writes made by other gateways immediately.
+            let lookup = this.dbOperations.forwardedMessage.schema.findOne(query);
+            if (options.sort) lookup = lookup.sort(options.sort);
+            return await lookup;
         } catch (error) {
             console.error(`[Records] Failed to find forwarded message:`, error);
             return null;
@@ -693,35 +655,7 @@ class Records extends EventEmitter {
                 //console.log(`[DEBUG] Adjusted fixedId to: ${data.fixedId}`);
             }
 
-            const message = await this.dbOperations.forwardedMessage.schema.create(data);
-
-            // Update cache with new message
-            if (message) {
-                // Clear any existing caches for this user to ensure consistency
-                this.clearUserForwardedMessageCache(message.userId);
-
-                // Cache for direct sourceMessageId lookup
-                cache.set(`forwardedMessage:${JSON.stringify({ sourceMessageId: message.sourceMessageId })}`, message);
-
-                // Cache for userId lookup
-                cache.set(`forwardedMessage:${JSON.stringify({ userId: message.userId })}`, message);
-
-                // Cache for combined lookup
-                cache.set(`forwardedMessage:${JSON.stringify({
-                    userId: message.userId,
-                    sourceMessageId: message.sourceMessageId
-                })}`, message);
-
-                // Cache for the specific query that would find this message
-                cache.set(`forwardedMessage:${JSON.stringify({
-                    userId: message.userId,
-                    fixedId: message.fixedId
-                })}`, message);
-
-                //console.log(`[DEBUG] Successfully created forwarded message with fixedId: ${message.fixedId}`);
-            }
-
-            return message;
+            return await this.dbOperations.forwardedMessage.schema.create(data);
         } catch (error) {
             console.error(`[ERROR] Failed to create forwarded message:`, error);
             console.error(`[ERROR] Error details:`, JSON.stringify({
@@ -743,43 +677,7 @@ class Records extends EventEmitter {
 
     async deleteForwardedMessage(filter) {
         try {
-            // First find the message to get the sourceMessageId
-            const message = await this.dbOperations.forwardedMessage.schema.findOne(filter);
-            if (!message) {
-                return null;
-            }
-
-            // Delete the message
-            const deletedMessage = await this.dbOperations.forwardedMessage.schema.findOneAndDelete(filter);
-
-            // Clear all related caches
-            if (deletedMessage) {
-                // Clear all caches for this user to ensure consistency
-                this.clearUserForwardedMessageCache(deletedMessage.userId);
-
-                // Clear the cache for direct sourceMessageId lookup
-                cache.del(`forwardedMessage:${JSON.stringify({ sourceMessageId: deletedMessage.sourceMessageId })}`);
-
-                // Clear the cache for userId lookup
-                cache.del(`forwardedMessage:${JSON.stringify({ userId: deletedMessage.userId })}`);
-
-                // Clear the cache for combined lookup
-                cache.del(`forwardedMessage:${JSON.stringify({
-                    userId: deletedMessage.userId,
-                    sourceMessageId: deletedMessage.sourceMessageId
-                })}`);
-
-                // Clear the cache for the specific query that would find this message
-                cache.del(`forwardedMessage:${JSON.stringify({
-                    userId: deletedMessage.userId,
-                    fixedId: deletedMessage.fixedId
-                })}`);
-
-                // Clear any cache with sort options
-                cache.del(`forwardedMessage:${JSON.stringify({ userId: deletedMessage.userId })}:${JSON.stringify({ sort: { fixedId: -1 } })}`);
-            }
-
-            return deletedMessage;
+            return await this.dbOperations.forwardedMessage.schema.findOneAndDelete(filter);
         } catch (error) {
             console.error(`[ERROR] Failed to delete forwarded message:`, error);
             throw error;
@@ -788,66 +686,10 @@ class Records extends EventEmitter {
 
     async findForwardedMessages(filter) {
         try {
-            const messages = await this.dbOperations.forwardedMessage.schema.find(filter).sort({ fixedId: 1 });
-
-            // Update cache for each message
-            for (const message of messages) {
-                // Update the main cache key for this query
-                const queryCacheKey = `forwardedMessage:${JSON.stringify(filter)}:${JSON.stringify({ sort: { fixedId: 1 } })}`;
-                cache.set(queryCacheKey, messages);
-
-                // Update individual message caches
-                if (message.sourceMessageId) {
-                    cache.set(`forwardedMessage:${JSON.stringify({ sourceMessageId: message.sourceMessageId })}`, message);
-                }
-
-                if (message.userId) {
-                    cache.set(`forwardedMessage:${JSON.stringify({ userId: message.userId })}`, message);
-                }
-
-                if (message.userId && message.sourceMessageId) {
-                    cache.set(`forwardedMessage:${JSON.stringify({
-                        userId: message.userId,
-                        sourceMessageId: message.sourceMessageId
-                    })}`, message);
-                }
-
-                // Cache for the specific query that would find this message
-                cache.set(`forwardedMessage:${JSON.stringify({
-                    userId: message.userId,
-                    fixedId: message.fixedId
-                })}`, message);
-            }
-
-            return messages;
+            return await this.dbOperations.forwardedMessage.schema.find(filter).sort({ fixedId: 1 });
         } catch (error) {
             console.error(`[ERROR] Failed to find forwarded messages:`, error);
             return [];
-        }
-    }
-
-    // Helper method to clear all caches related to a user's forwarded messages
-    clearUserForwardedMessageCache(userId) {
-        try {
-            // Get all cache keys
-            const keys = cache.keys();
-
-            // Filter keys related to this user
-            const userKeys = keys.filter(key => {
-                try {
-                    const keyData = JSON.parse(key.replace('forwardedMessage:', ''));
-                    return keyData.userId === userId;
-                } catch {
-                    return false;
-                }
-            });
-
-            // Delete all related keys
-            for (const key of userKeys) {
-                cache.del(key);
-            }
-        } catch (error) {
-            console.error(`[ERROR] Failed to clear user forwarded message cache:`, error);
         }
     }
 

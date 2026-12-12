@@ -95,8 +95,6 @@ const rollDiceCommand = async function ({
 
         case /^show$/i.test(mainMsg[1]): {
             try {
-                records.clearUserForwardedMessageCache(userid);
-
                 const forwardedMessages = await records.findForwardedMessages({ userId: userid });
                 rply.text = buildForwardList(forwardedMessages, translate, 'show');
                 return rply;
@@ -110,8 +108,6 @@ const rollDiceCommand = async function ({
         case /^delete$/i.test(mainMsg[1]): {
             try {
                 if (!mainMsg[2]) {
-                    records.clearUserForwardedMessageCache(userid);
-
                     const forwardedMessages = await records.findForwardedMessages({ userId: userid });
                     rply.text = buildForwardList(forwardedMessages, translate, 'delete');
                     return rply;
@@ -134,8 +130,6 @@ const rollDiceCommand = async function ({
                     rply.text = translate('forward.delete_not_found', { id: forwardId });
                     return rply;
                 }
-
-                records.clearUserForwardedMessageCache(userid);
 
                 rply.text = translate('forward.delete_success', {
                     id: forwardId,

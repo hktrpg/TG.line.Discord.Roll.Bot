@@ -5,7 +5,8 @@ const { Dice } = require('../roll/rollbase');
 const { rollDiceCommand } = require('../roll/2-coc');
 const check = async (roll, input = '80(1D6+1)') => {
     Dice.mockReset().mockReturnValueOnce(roll).mockReturnValue(3);
-    return (await rollDiceCommand({ mainMsg: ['cc', input, '技能'] })).text;
+    const { text } = await rollDiceCommand({ mainMsg: ['cc', input, '技能'] });
+    return text;
 };
 test.each([81, 100])('failure %i skips damage dice', async roll => {
     expect(await check(roll)).not.toContain('傷害');

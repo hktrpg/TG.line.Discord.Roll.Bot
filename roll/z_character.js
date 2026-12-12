@@ -398,6 +398,22 @@ async function handleCh(mainMsg, inputStr, userid, groupid, channelid, rply, tra
         rply.text = translate('character.no_registered');
         return rply;
     }
+    if (/^roll$/i.test(mainMsg[1]) && /^cc$/i.test(mainMsg[2])) {
+        const match = /^\{([^{}]{1,50})\}$/.exec(mainMsg[3]);
+        const field = match && doc && String(doc.id) === String(userid)
+            ? await findObject(doc.state || [], match[1]) || await findObject(doc.notes || [], match[1])
+            : null;
+        const value = String(field?.itemA ?? '').trim();
+        if (!/^\d{1,3}$/.test(value) || mainMsg.length > 4) {
+            rply.text = translate('character.inline_cc_usage');
+            return rply;
+        }
+        rply.characterName = doc.name;
+        rply.characterReRoll = true;
+        rply.characterReRollName = field.name;
+        rply.characterReRollItem = 'cc ' + value + ' ' + field.name;
+        return rply;
+    }
     let tempMain = await mainCharacter(doc, mainMsg, inputStr, translate);
     rply = Object.assign({}, rply, tempMain);
     rply.characterName = doc.name;

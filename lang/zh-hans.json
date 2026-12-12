@@ -2958,7 +2958,8 @@
   },
   "bcdice": {
     "game_name": "【BcDice】.bc",
-    "help": "【🎲BcDice日系掷骰系统】\n╭────── 🎯系统简介 ──────\n│ • 支援100+种日系TRPG骰表\n│ • 完整支援原版掷骰指令\n│ • 可自由切换不同游戏系统\n│\n├────── 📋使用步骤 ──────\n│ 1. 查找系统ID\n│ 　 在官方网站寻找想用的系统\n│ 　 https://bcdice.org/systems/\n│\n│ 2. 登记系统\n│ 　 .bc use [系统ID]\n│ 　 需要管理员权限\n│\n│ 3. 开始掷骰\n│ 　 .bc [骰子指令]\n│ 　 依照选择的系统使用指令\n│\n├────── 📚常用指令 ──────\n│ • .bc use PathFinder\n│ • .bc use Insane\n│ • .bc dicehelp\n│\n├────── 🔍热门系统ID ──────\n│ • 克苏鲁神话: Cthulhu\n│ • 新克苏鲁: Cthulhu7th\n│ • 迷途之人: Insane\n│ • 魔导书大战: MagicaLogia\n│ • 忍神: ShinobiGami\n│ • 剑世界: SwordWorld\n│\n├────── ⚠️注意事项 ──────\n│ • 需要管理权限才能切换系统\n│ • 每个频道可设定不同系统\n│ • 指令依各系统规则而异\n╰──────────────",
+    "help": "【🎲BcDice日系掷骰系统】\n╭────── 🎯系统简介 ──────\n│ • 支援100+种日系TRPG骰表\n│ • 完整支援原版掷骰指令\n│ • 可自由切换不同游戏系统\n│\n├────── 📋使用步骤 ──────\n│ 1. 查找系统ID\n│ 　 在官方网站寻找想用的系统\n│ 　 https://bcdice.org/systems/\n│\n│ 2. 登记系统\n│ 　 .bc use [系统ID]\n│ 　 需要管理员权限\n│\n│ 3. 开始掷骰\n│ 　 .bc [骰子指令]\n│ 　 依照选择的系统使用指令\n│\n├────── 📚常用指令 ──────\n│ • .bc use PathFinder\n│ • .bc use Insane\n│ • .bc dicehelp\n│\n├────── 🔍热门系统ID ──────\n│ • 克苏鲁神话: Cthulhu\n│ • 新克苏鲁: Cthulhu7th\n│ • 迷途之人: Insane\n│ • 魔导书大战: MagicaLogia\n│ • 忍神: ShinobiGami\n│ • 剑世界: SwordWorld\n│\n├────── ⚠️注意事项 ──────\n│ • 需要管理权限才能切换系统\n│ • 每个频道可设定不同系统\n│ • 指令依各系统规则而异\n╰──────────────\n.bc 或 .bc list 2 列出骰表，.bc set 等同 .bc use。",
+    "list_hint": ".bc list 页码（共 {{pages}} 页） · .bc set 系统ID · .bc help",
     "no_table_id": "没有已设定的骰表ID\n\n请输入ID，ID可以在下列网站找到\nhttps://bcdice.org/systems/ \n\n使用例子: .bc use CthulhuTech",
     "enter_id": "请输入ID，ID可以在下列网站找到\nhttps://bcdice.org/systems/\n\n使用例子: .bc use CthulhuTech",
     "invalid_id": "此骰表ID没有回应，请检查是不是正确\nhttps://bcdice.org/systems/\n\n使用例子: .bc use CthulhuTech",

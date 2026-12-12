@@ -55,6 +55,21 @@ const rollDiceCommand = async function ({
         channelid: channelid,
         //    trpgId: String
     }
+    if (/^\.bc$/i.test(mainMsg[0]) && (!mainMsg[1] || /^list$/i.test(mainMsg[1]))) {
+        const systems = new DynamicLoader().listAvailableGameSystems()
+            .map(({ id, name }) => id + ' · ' + name).sort();
+        const pages = [''];
+        for (const system of systems) {
+            if (pages.at(-1).length + system.length > 1500) pages.push('');
+            pages[pages.length - 1] += '\n' + system;
+        }
+        const page = Number(mainMsg[2] || 1);
+        rply.text = translate('bcdice.list_hint', { pages: pages.length });
+        if (Number.isInteger(page) && page >= 1 && page <= pages.length) {
+            rply.text += '\n' + page + '/' + pages.length + pages[page - 1];
+        }
+        return rply;
+    }
     switch (true) {
         case /^help$/i.test(mainMsg[1]) || !mainMsg[1]: {
             rply.text = await getHelpMessage({ locale, t });
@@ -90,7 +105,7 @@ const rollDiceCommand = async function ({
             }
 
         }
-        case /^use+$/i.test(mainMsg[1]): {
+        case /^(?:use|set)$/i.test(mainMsg[1]): {
             rply.text = checkTools.permissionErrMsg({ locale,
                 flag: checkTools.flag.ChkChannelManager,
                 gid: groupid,

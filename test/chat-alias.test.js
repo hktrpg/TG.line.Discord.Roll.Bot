@@ -19,13 +19,17 @@ test('precise alias routes a follow-up with explicit reply context but retains n
     const regex = mod.exports.prefixs()[0].first;
     expect(regex.test('.chat')).toBe(true);
     expect(regex.test('.chatroom')).toBe(false);
-    expect((await run('.CHAT next', 'previous')).text).toBe('.ai previous\nnext');
-    expect((await run('.chat new')).text).toBe('.ai new');
+    const response1 = await run('.CHAT next', 'previous');
+    expect(response1.text).toBe('.ai previous\nnext');
+    const response2 = await run('.chat new');
+    expect(response2.text).toBe('.ai new');
     expect(chat.handleChatAi.mock.calls[0][3]).toBe('LOW');
 });
 test('help and bare worker calls do not invoke the model', async () => {
     chat.handleChatAi.mockClear();
-    expect((await run('.chat help')).text).toContain('.ai');
-    expect((await run('.chat')).needsLocal).toBe(true);
+    const response3 = await run('.chat help');
+    expect(response3.text).toContain('.ai');
+    const response4 = await run('.chat');
+    expect(response4.needsLocal).toBe(true);
     expect(chat.handleChatAi).not.toHaveBeenCalled();
 });

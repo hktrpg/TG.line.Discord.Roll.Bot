@@ -34,8 +34,10 @@ async function getGroupGms(groupid) {
 async function getCurrentGroupGms(groupid) {
 	if (!groupid || !process.env.mongoURL) return [];
 	const { trpgDarkRolling } = require('../db/schema');
-	const group = await trpgDarkRolling.findOne({ groupid: String(groupid) }, { trpgDarkRollingfunction: 1 }).lean();
-	return group?.trpgDarkRollingfunction || [];
+	const group = await trpgDarkRolling.findOne({ groupid: String(groupid) }, { trpgDarkRollingfunction: 1, activeGmId: 1 }).lean();
+	const registered = group?.trpgDarkRollingfunction || [];
+	// A removed GM must never cause the roll to be sent to everybody.
+	return group?.activeGmId ? registered.filter(gm => gm.userid === group.activeGmId) : registered;
 }
 
 function invalidateCache() {

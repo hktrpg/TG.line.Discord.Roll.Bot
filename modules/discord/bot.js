@@ -1559,8 +1559,8 @@ async function convQuotes(text = "") {
 }
 
 async function privateMsgFinder(channelid) {
-	if (!darkRolling || typeof darkRolling.getGroupGms !== 'function') return [];
-	return darkRolling.getGroupGms(channelid);
+	if (!darkRolling || typeof darkRolling.getCurrentGroupGms !== 'function') return [];
+	return darkRolling.getCurrentGroupGms(channelid);
 }
 async function sendMessage({ target, replyText, quotes = false, components = null }) {
 	if (!target) return;

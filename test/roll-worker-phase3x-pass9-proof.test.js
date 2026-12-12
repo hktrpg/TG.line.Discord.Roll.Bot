@@ -342,13 +342,13 @@ describe('Phase 3x H4 level invalidate clears sticky tempSwitchV2', () => {
 	});
 });
 
-describe('Phase 3x H3 Discord dark-roll uses getGroupGms', () => {
-	it('privateMsgFinder delegates to darkRolling.getGroupGms', () => {
+describe('Phase 3x H3 Discord dark-roll uses getCurrentGroupGms', () => {
+	it('privateMsgFinder delegates to darkRolling.getCurrentGroupGms', () => {
 		const src = fs.readFileSync(path.join(ROOT, 'modules/discord/bot.js'), 'utf8');
 		const idx = src.indexOf('async function privateMsgFinder');
 		expect(idx).toBeGreaterThan(-1);
 		const block = src.slice(idx, idx + 250);
-		expect(block).toMatch(/darkRolling\.getGroupGms\(channelid\)/);
+		expect(block).toMatch(/darkRolling\.getCurrentGroupGms\(channelid\)/);
 		expect(block).not.toMatch(/TargetGM/);
 	});
 });

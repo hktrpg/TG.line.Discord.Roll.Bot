@@ -2612,7 +2612,7 @@
   "ddr": {
     "game_name": "【暗骰GM功能】 .drgm (addgm del show) dr ddr dddr",
     "no_database": "暗骰GM功能未啟用：需要資料庫連線",
-    "help": "【🎲暗骰GM系統】\n╭──── 📝系統簡介 ────\n│ • GM專用私骰管理系統\n│ • 可設置多個GM接收暗骰\n│ • 支援自定義GM顯示名稱\n│\n├──── 👑GM管理 ────\n│ ■ 基本指令:\n│ • .drgm addgm\n│   註冊成為GM\n│\n│ • .drgm addgm [代稱]\n│   以特定名稱註冊為GM\n│   不填寫則顯示原名\n│\n│ • .drgm show\n│   顯示目前GM列表\n│\n│ • .drgm del [編號]\n│   刪除指定GM\n│\n│ • .drgm del all\n│   清空所有GM\n│\n├──── 🎲暗骰指令 ────\n│ ■ 三種暗骰模式:\n│\n│ • dr [指令]\n│   結果只傳送給自己\n│   例: dr cc 80 鬥毆\n│\n│ • ddr [指令]\n│   結果傳送給GM和自己\n│   例: ddr cc 80 鬥毆\n│\n│ • dddr [指令]\n│   結果只傳送給GM\n│   例: dddr cc 80 鬥毆\n│\n├──── 💡使用範例 ────\n│ 1️⃣ 設置GM:\n│ • .drgm addgm\n│   以原名註冊為GM\n│\n│ • .drgm addgm 主持人A\n│   以\"主持人A\"註冊為GM\n│\n│ 2️⃣ 進行暗骰:\n│ • dr 2d6\n│   骰2顆六面骰,自己看結果\n│\n│ • ddr cc 50 潛行\n│   進行潛行檢定\n│   自己和GM都能看到結果\n│\n│ • dddr .sc 1/1d3\n│   進行San Check\n│   只有GM能看到結果\n│\n├──── ⚠️注意事項 ────\n│ • 建議先用.drgm show確認GM\n│ • 可設置多名GM同時收到暗骰\n│ • GM可用代稱保持神秘感\n│ • 刪除時使用固定編號（不會因刪除其他 GM 而變動）\n╰──────────────",
+    "help": "【🎲暗骰GM系統】\n╭──── 📝系統簡介 ────\n│ • GM專用私骰管理系統\n│ • 可設置多個GM接收暗骰\n│ • 支援自定義GM顯示名稱\n│\n├──── 👑GM管理 ────\n│ ■ 基本指令:\n│ • .drgm addgm\n│   註冊成為GM\n│\n│ • .drgm addgm [代稱]\n│   以特定名稱註冊為GM\n│   不填寫則顯示原名\n│\n│ • .drgm show\n│   顯示目前GM列表\n│\n│ • .drgm del [編號]\n│   刪除指定GM\n│\n│ • .drgm del all\n│   清空所有GM\n│\n├──── 🎲暗骰指令 ────\n│ ■ 三種暗骰模式:\n│\n│ • dr [指令]\n│   結果只傳送給自己\n│   例: dr cc 80 鬥毆\n│\n│ • ddr [指令]\n│   結果傳送給GM和自己\n│   例: ddr cc 80 鬥毆\n│\n│ • dddr [指令]\n│   結果只傳送給GM\n│   例: dddr cc 80 鬥毆\n│\n├──── 💡使用範例 ────\n│ 1️⃣ 設置GM:\n│ • .drgm addgm\n│   以原名註冊為GM\n│\n│ • .drgm addgm 主持人A\n│   以\"主持人A\"註冊為GM\n│\n│ 2️⃣ 進行暗骰:\n│ • dr 2d6\n│   骰2顆六面骰,自己看結果\n│\n│ • ddr cc 50 潛行\n│   進行潛行檢定\n│   自己和GM都能看到結果\n│\n│ • dddr .sc 1/1d3\n│   進行San Check\n│   只有GM能看到結果\n│\n├──── ⚠️注意事項 ────\n│ • 建議先用.drgm show確認GM\n│ • 可設置多名GM同時收到暗骰\n│ • GM可用代稱保持神秘感\n│ • 刪除時使用固定編號（不會因刪除其他 GM 而變動）\n╰──────────────\nDiscord 頻道管理員用 .drgm focus 編號 選定一位已登記 GM 接收本頻道暗骰，.drgm focus all 還原。",
     "line_friend_hint": "\n因為Line的機制, 如擲骰時並無顯示用家名字, 請到下列網址,和機器人任意說一句話,成為好友.\nhttps://line.me/R/ti/p/@hktrpg",
     "add_success": "✅ 新增成功\n📝 名稱：{{name}}\n🆔 編號：{{serial}}\n\n刪除：.drgm del {{serial}}",
     "add_failed": "新增失敗，請稍後再試",
@@ -2621,6 +2621,9 @@
     "del_failed": "刪除失敗，請稍後再試",
     "del_success": "✅ 刪除成功\n📝 名稱：{{name}}\n🆔 編號：{{serial}}",
     "del_no_gm": "沒有已註冊的暗骰GM. ",
+    "focus_one": "本頻道暗骰只送給 GM #{{serial}}。",
+    "focus_all": "已還原全部已登記 GM。",
+    "focus_missing": "已選 GM 不在名單內，請重新選擇。",
     "del_no_index": "沒有已註冊的暗骰GM或編號無效. ",
     "show_header": "📑 暗骰GM列表\n",
     "show_entry": "#{{serial}}: {{name}}\n",

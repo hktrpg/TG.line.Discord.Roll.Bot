@@ -91,6 +91,32 @@ const rollDiceCommand = async function ({ mainMsg, groupid, userid, userrole, bo
             if (botname == "Line")
                 rply.text += translate('ddr.line_friend_hint');
             return rply;
+        case /^focus$/i.test(mainMsg[1]): {
+            if (botname !== 'Discord' || !groupid || !channelid) {
+                rply.text = translate('common.errors.discord_only');
+                return rply;
+            }
+            rply.text = checkTools.permissionErrMsg({ locale, flag: checkTools.flag.ChkChannelManager, gid: groupid, role: userrole });
+            if (rply.text) return rply;
+            const { trpgDarkRolling } = require('../modules/db/schema');
+            const filter = { groupid: channelid };
+            const all = /^all$/i.test(mainMsg[2]);
+            let update = { $unset: { activeGmId: 1 } };
+            if (!all) {
+                const group = await trpgDarkRolling.findOne(filter).lean();
+                const gm = /^\d+$/.test(mainMsg[2]) && findBySerial(group?.trpgDarkRollingfunction, mainMsg[2]);
+                if (!gm?.userid) {
+                    rply.text = translate('ddr.del_no_index');
+                    return rply;
+                }
+                filter.trpgDarkRollingfunction = { $elemMatch: { serial: gm.serial, userid: gm.userid } };
+                update = { $set: { activeGmId: gm.userid } };
+            }
+            const saved = await trpgDarkRolling.findOneAndUpdate(filter, update, { returnDocument: 'after' });
+            rply.text = saved ? translate(all ? 'ddr.focus_all' : 'ddr.focus_one', { serial: mainMsg[2] })
+                : translate('ddr.del_no_index');
+            return rply;
+        }
         case /(^[.]drgm$)/i.test(mainMsg[0]) && /^addgm$/i.test(mainMsg[1]): {
             //
             //增加自定義關鍵字
@@ -283,13 +309,17 @@ const rollDiceCommand = async function ({ mainMsg, groupid, userid, userrole, bo
                     for (let i = 0; i < trpgDarkRollingfunction.trpgDarkRollingfunction.length; i++) {
                         if (trpgDarkRollingfunction.trpgDarkRollingfunction[i].groupid == groupid) {
                             rply.text += translate('ddr.show_header');
+                            const active = trpgDarkRollingfunction.trpgDarkRollingfunction[i].activeGmId;
                             const gmList = [...(trpgDarkRollingfunction.trpgDarkRollingfunction[i].trpgDarkRollingfunction || [])]
                                 .sort((a, b) => (a.serial ?? Number.POSITIVE_INFINITY) - (b.serial ?? Number.POSITIVE_INFINITY));
+                            if (active && !gmList.some(entry => entry.userid === active)) {
+                                rply.text += translate('ddr.focus_missing');
+                            }
                             for (const entry of gmList) {
                                 temp = 1
                                 rply.text += translate('ddr.show_entry', {
                                     serial: entry.serial,
-                                    name: entry.diyName || entry.displayname
+                                    name: (active === entry.userid ? '▶ ' : '') + (entry.diyName || entry.displayname)
                                 });
                             }
                         }

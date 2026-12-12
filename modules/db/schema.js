@@ -148,6 +148,7 @@ if (process.env.mongoURL) {
 
     models.trpgDarkRolling = mongoose.model('trpgDarkRolling', new Schema({
         groupid: { type: String, index: true },
+        activeGmId: String,
         trpgDarkRollingfunction: [{
             userid: { type: String, index: true },
             diyName: String,

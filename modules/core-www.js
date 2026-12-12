@@ -2502,6 +2502,14 @@ if (io) {
 
         let roomJoinChain = Promise.resolve();
         const chatRoomPrefix = socket.handshake.query?.chatHistoryProtocol === '3' ? 'chat-live:' : 'chat-room:';
+        let nextTypingAt = 0;
+        socket.on('roomTyping', room => {
+            if (typeof room !== 'string' || !room || room.length > 50) return;
+            const target = chatRoomPrefix + room;
+            if (!socket.rooms.has(target) || Date.now() < nextTypingAt) return;
+            nextTypingAt = Date.now() + 1200;
+            socket.to(target).volatile.emit('roomTyping', room);
+        });
         async function leaveChatRooms() {
             for (const room of socket.rooms) {
                 if (room.startsWith(chatRoomPrefix)) await socket.leave(room);

@@ -342,6 +342,7 @@
                 <!-- Message Input -->
                 <footer class="footer">
                     <div class="footer-input">
+                        <small id="roomTyping" role="status" class="text-muted" hidden>有人正在輸入…</small>
                         <form id="send-form" class="needs-validation" novalidate>
                             <div class="input-group">
                                 <textarea class="form-control message-input" name="msg" id="msg" 
@@ -2979,6 +2980,20 @@
                     console.error('Connection error:', error);
                 });
 
+                let typingTimer;
+                const hideTyping = () => {
+                    const indicator = document.getElementById('roomTyping');
+                    if (indicator) indicator.hidden = true;
+                };
+                state.socket.on('roomTyping', room => {
+                    if (room !== state.readyRoom || room !== chatroomManager.currentRoom || room === CONFIG.PERSONAL_ROOM) return;
+                    const indicator = document.getElementById('roomTyping');
+                    if (!indicator) return;
+                    indicator.textContent = document.documentElement.lang.startsWith('en') ? 'Someone is typing…' : '有人正在輸入…';
+                    indicator.hidden = false;
+                    clearTimeout(typingTimer);
+                    typingTimer = setTimeout(hideTyping, 3500);
+                });
                 state.socket.on('online', (amount) => {
                     document.getElementById("online").innerText = amount;
                 });
@@ -3171,7 +3186,14 @@
                     uiManager.updateCharCount();
                     uiManager.autoResizeTextarea();
                     
+                    let nextTypingAt = 0;
                     msgInput.addEventListener("input", () => {
+                        const room = chatroomManager.currentRoom;
+                        if (msgInput.value.trim() && room !== CONFIG.PERSONAL_ROOM && state.readyRoom === room &&
+                            state.socket?.connected && Date.now() >= nextTypingAt) {
+                            nextTypingAt = Date.now() + 1500;
+                            state.socket.volatile.emit('roomTyping', room);
+                        }
                         uiManager.autoResizeTextarea();
                         uiManager.updateCharCount();
                     });
@@ -4573,6 +4595,8 @@
                 }
 
                 // 更新房間狀態
+                const indicator = document.getElementById('roomTyping');
+                if (indicator) indicator.hidden = true;
                 chatroomManager.currentRoom = roomName;
                 state.currentRoom = roomName;
                 state.reconnectHistoryRoom = null;

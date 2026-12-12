@@ -2958,7 +2958,7 @@
   },
   "bcdice": {
     "game_name": "【BcDice】.bc",
-    "help": "【🎲BcDice日系掷骰系统】\n╭────── 🎯系统简介 ──────\n│ • 支援100+种日系TRPG骰表\n│ • 完整支援原版掷骰指令\n│ • 可自由切换不同游戏系统\n│\n├────── 📋使用步骤 ──────\n│ 1. 查找系统ID\n│ 　 在官方网站寻找想用的系统\n│ 　 https://bcdice.org/systems/\n│\n│ 2. 登记系统\n│ 　 .bc use [系统ID]\n│ 　 需要管理员权限\n│\n│ 3. 开始掷骰\n│ 　 .bc [骰子指令]\n│ 　 依照选择的系统使用指令\n│\n├────── 📚常用指令 ──────\n│ • .bc use PathFinder\n│ • .bc use Insane\n│ • .bc dicehelp\n│\n├────── 🔍热门系统ID ──────\n│ • 克苏鲁神话: Cthulhu\n│ • 新克苏鲁: Cthulhu7th\n│ • 迷途之人: Insane\n│ • 魔导书大战: MagicaLogia\n│ • 忍神: ShinobiGami\n│ • 剑世界: SwordWorld\n│\n├────── ⚠️注意事项 ──────\n│ • 需要管理权限才能切换系统\n│ • 每个频道可设定不同系统\n│ • 指令依各系统规则而异\n╰──────────────\nDiscord 管理员可用 .bc server 系统ID 设置全服默认，.bc server delete 取消。频道设置优先。",
+    "help": "【🎲BcDice日系掷骰系统】\n╭────── 🎯系统简介 ──────\n│ • 支援100+种日系TRPG骰表\n│ • 完整支援原版掷骰指令\n│ • 可自由切换不同游戏系统\n│\n├────── 📋使用步骤 ──────\n│ 1. 查找系统ID\n│ 　 在官方网站寻找想用的系统\n│ 　 https://bcdice.org/systems/\n│\n│ 2. 登记系统\n│ 　 .bc use [系统ID]\n│ 　 需要管理员权限\n│\n│ 3. 开始掷骰\n│ 　 .bc [骰子指令]\n│ 　 依照选择的系统使用指令\n│\n├────── 📚常用指令 ──────\n│ • .bc use PathFinder\n│ • .bc use Insane\n│ • .bc dicehelp\n│\n├────── 🔍热门系统ID ──────\n│ • 克苏鲁神话: Cthulhu\n│ • 新克苏鲁: Cthulhu7th\n│ • 迷途之人: Insane\n│ • 魔导书大战: MagicaLogia\n│ • 忍神: ShinobiGami\n│ • 剑世界: SwordWorld\n│\n├────── ⚠️注意事项 ──────\n│ • 需要管理权限才能切换系统\n│ • 每个频道可设定不同系统\n│ • 指令依各系统规则而异\n╰──────────────",
     "no_table_id": "没有已设定的骰表ID\n\n请输入ID，ID可以在下列网站找到\nhttps://bcdice.org/systems/ \n\n使用例子: .bc use CthulhuTech",
     "enter_id": "请输入ID，ID可以在下列网站找到\nhttps://bcdice.org/systems/\n\n使用例子: .bc use CthulhuTech",
     "invalid_id": "此骰表ID没有回应，请检查是不是正确\nhttps://bcdice.org/systems/\n\n使用例子: .bc use CthulhuTech",
@@ -2966,6 +2966,7 @@
     "register_failed": "登记失败，请以后再尝试",
     "deleted": "已删除BcDice的设定",
     "delete_failed": "删除失败，请以后再尝试",
+    "guild_help": "Discord 管理员可用 .bc server 系统ID 设置全服默认，.bc server delete 取消。频道设置优先。",
     "no_table_configured": "没有已设定的BcDice 骰表ID\n请查找骰表ID 并输入 .bc use (id)\nhttps://bcdice.org/systems/",
     "default_help": "这骰组已经整合成BcDice\n使用方法\n首先，先在BcDice官方的骰表ID中找出你所想的系统\n然后输入.bc use (ID) 进行登记\n现在，你可以以.bc (骰子指令)来进行掷骰了。 \n想看骰子说明可输入.bc dicehelp\n\n注: 登记需要Admin或频道管理权限\n\nhttps://bcdice.org/systems/",
     "eval_error": "错误：骰子指令运算失败。\n请确认指令格式是否正确。\n输入指令: {{input}}\n错误讯息: {{message}}",

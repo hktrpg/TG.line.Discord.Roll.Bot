@@ -2957,7 +2957,7 @@
   },
   "bcdice": {
     "game_name": "【BcDice】.bc",
-    "help": "【🎲 BcDice Japanese TRPG】\n╭────── 🎯 Overview ──────\n│ • 100+ Japanese TRPG systems\n│ • Native BcDice commands per system\n│ • Switch systems per channel\n│\n├────── 📋 Steps ──────\n│ 1. Find a system ID\n│ 　 at https://bcdice.org/systems/\n│\n│ 2. Register the system\n│ 　 .bc use [system ID]\n│ 　 (channel admin required)\n│\n│ 3. Roll\n│ 　 .bc [command]\n│ 　 using that system's notation\n│\n├────── 📚 Common commands ──────\n│ • .bc use PathFinder\n│ • .bc use Insane\n│ • .bc dicehelp\n│\n├────── 🔍 Popular system IDs ──────\n│ • Call of Cthulhu: Cthulhu\n│ • CoC 7th: Cthulhu7th\n│ • Insane: Insane\n│ • Magica Logia: MagicaLogia\n│ • Shinobigami: ShinobiGami\n│ • Sword World: SwordWorld\n│\n├────── ⚠️ Notes ──────\n│ • Admin needed to switch systems\n│ • Each channel can use a different system\n│ • Commands vary by system rules\n╰──────────────\nDiscord admins can set .bc server ID or clear with .bc server delete. Channel settings take priority.",
+    "help": "【🎲 BcDice Japanese TRPG】\n╭────── 🎯 Overview ──────\n│ • 100+ Japanese TRPG systems\n│ • Native BcDice commands per system\n│ • Switch systems per channel\n│\n├────── 📋 Steps ──────\n│ 1. Find a system ID\n│ 　 at https://bcdice.org/systems/\n│\n│ 2. Register the system\n│ 　 .bc use [system ID]\n│ 　 (channel admin required)\n│\n│ 3. Roll\n│ 　 .bc [command]\n│ 　 using that system's notation\n│\n├────── 📚 Common commands ──────\n│ • .bc use PathFinder\n│ • .bc use Insane\n│ • .bc dicehelp\n│\n├────── 🔍 Popular system IDs ──────\n│ • Call of Cthulhu: Cthulhu\n│ • CoC 7th: Cthulhu7th\n│ • Insane: Insane\n│ • Magica Logia: MagicaLogia\n│ • Shinobigami: ShinobiGami\n│ • Sword World: SwordWorld\n│\n├────── ⚠️ Notes ──────\n│ • Admin needed to switch systems\n│ • Each channel can use a different system\n│ • Commands vary by system rules\n╰──────────────",
     "no_table_id": "No dice table ID set.\n\nFind IDs at https://bcdice.org/systems/\n\nExample: .bc use CthulhuTech",
     "enter_id": "Enter a system ID from https://bcdice.org/systems/\n\nExample: .bc use CthulhuTech",
     "invalid_id": "No response for this ID. Check https://bcdice.org/systems/\n\nExample: .bc use CthulhuTech",
@@ -2965,6 +2965,7 @@
     "register_failed": "Registration failed. Please try again later.",
     "deleted": "BcDice settings removed.",
     "delete_failed": "Delete failed. Please try again later.",
+    "guild_help": "Discord admins can set .bc server ID or clear with .bc server delete. Channel settings take priority.",
     "no_table_configured": "No BcDice table ID configured.\nUse .bc use [id] — https://bcdice.org/systems/",
     "default_help": "This dice set uses BcDice.\n1) Find a system ID at https://bcdice.org/systems/\n2) .bc use [ID] to register (needs channel admin)\n3) .bc [dice command] to roll\n.bc dicehelp for current system help.",
     "eval_error": "Error: dice command failed.\nCheck the command format.\nInput: {{input}}\nMessage: {{message}}",

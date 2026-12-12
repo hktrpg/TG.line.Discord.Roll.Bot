@@ -28,7 +28,7 @@ const prefixs = function () {
     }]
 }
 const getHelpMessage = function (params = {}) {
-    return resolveHelp(params, 'bcdice.help');
+    return resolveHelp(params, 'bcdice.help') + '\n' + getT(params)('bcdice.guild_help');
 }
 const initialize = function () {
     return variables;
@@ -50,15 +50,10 @@ const rollDiceCommand = async function ({
         type: 'text',
         text: ''
     };
-    let filter = {
-        botname: botname,
-        channelid: channelid,
-        //    trpgId: String
-    }
     // Namespaced keys cannot collide with Discord channel snowflakes.
     const guildFilter = botname === 'Discord' && groupid
         ? { botname, channelid: 'guild:' + groupid } : null;
-    async function selectedSystem() {
+    async function selectedSystem(filter) {
         const local = await schema.bcdiceRegedit.findOne(filter);
         if (local || !guildFilter) return local;
         return schema.bcdiceRegedit.findOne(guildFilter);
@@ -88,6 +83,11 @@ const rollDiceCommand = async function ({
         }
         return rply;
     }
+    let filter = {
+        botname: botname,
+        channelid: channelid,
+        //    trpgId: String
+    }
     switch (true) {
         case /^help$/i.test(mainMsg[1]) || !mainMsg[1]: {
             rply.text = await getHelpMessage({ locale, t });
@@ -112,7 +112,7 @@ const rollDiceCommand = async function ({
         }
 
         case /^dicehelp$/i.test(mainMsg[1]): {
-            const doc = await selectedSystem();
+            const doc = await selectedSystem(filter);
             if (doc && doc.trpgId) {
                 rply.text = await callHelp(doc.trpgId) || '';
                 return rply;
@@ -162,7 +162,7 @@ const rollDiceCommand = async function ({
             return rply;
         }
         case /^\S/.test(mainMsg[1] || ''): {
-            const doc = await selectedSystem();
+            const doc = await selectedSystem(filter);
             if (doc && doc.trpgId) {
                 rply.text = await calldice(doc.trpgId, inputStr.replace(/^\S+/, ''), translate)
                 return rply;

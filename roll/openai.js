@@ -584,7 +584,7 @@ const gameType = function () {
 }
 const prefixs = function () {
     return [{
-        first: /^([.]ai)|(^[.]aim)|(^[.]aih)|(^[.]ait)|(^[.]aitm)|(^[.]aith)|(^[.]aimage)|(^[.]aimageh)$/i,
+        first: /^\.chat$|^([.]ai)|(^[.]aim)|(^[.]aih)|(^[.]ait)|(^[.]aitm)|(^[.]aith)|(^[.]aimage)|(^[.]aimageh)$/i,
         second: null
     }]
 }
@@ -3352,6 +3352,19 @@ class CommandHandler {
 const commandHandler = new CommandHandler();
 
 const rollDiceCommand = async function (params) {
+    if (/^\.chat$/i.test(params.mainMsg?.[0])) {
+        // Preserve the normal .ai checks and use only explicitly quoted context.
+        // Never forward session cookies or store a separate conversation history.
+        const question = params.inputStr.replace(/^\s*\.chat(?:\s+|$)/i, '');
+        const quoted = params.botname === 'Discord' && !params.discordMessage
+            ? params.replyContent?.trim() : '';
+        const body = quoted && question && params.mainMsg[1] !== 'help' ? quoted + '\n' + question : question;
+        return commandHandler.processCommand({
+            ...params,
+            mainMsg: ['.ai', ...params.mainMsg.slice(1)],
+            inputStr: body ? '.ai ' + body : '.ai'
+        });
+    }
     return await commandHandler.processCommand(params);
 };
 

@@ -3949,7 +3949,7 @@
   },
   "openai": {
     "game_name": "【OpenAi】",
-    "help": "【🤖AI助手】\n╭────── 🗣️对话功能 ──────\n│ • .ai / .aim / .aih — 低/中(VIP)/高(管理员)模型\n│ • 可回覆(Reply)要讨论的内容\n│\n├────── 📝翻译功能 ──────\n│ • .ait / .aitm / .aith — 翻译成正体中文\n│ • 支援 .txt, .pdf, .docx, 图像附件\n│\n├────── 🖼️图像生成 ──────\n│ • .aimage / .aimageh — 需管理员权限\n│\n├────── ⚠️使用限制 ──────\n│ 一般用户（非 Patreon）: 文字上限 2500 字\n│ Patreon VIP: 更高上限，可用中级模型\n│ https://www.patreon.com/HKTRPG\n╰──────────────",
+    "help": "【🤖AI助手】\n╭────── 🗣️对话功能 ──────\n│ • .ai / .aim / .aih — 低/中(VIP)/高(管理员)模型\n│ • 可回覆(Reply)要讨论的内容\n│\n├────── 📝翻译功能 ──────\n│ • .ait / .aitm / .aith — 翻译成正体中文\n│ • 支援 .txt, .pdf, .docx, 图像附件\n│\n├────── 🖼️图像生成 ──────\n│ • .aimage / .aimageh — 需管理员权限\n│\n├────── ⚠️使用限制 ──────\n│ 一般用户（非 Patreon）: 文字上限 2500 字\n│ Patreon VIP: 更高上限，可用中级模型\n│ https://www.patreon.com/HKTRPG\n╰──────────────\n.chat 是 .ai 别名。Discord 可回复上一条消息追问，不会另存对话历史。",
     "discord_only_translate": "翻译功能目前仅支持在 Discord 平台使用。",
     "api_keys_missing": "未设置 OpenAI API Key，无法使用 AI 功能。",
     "discord_only_image": "图像生成功能目前仅支持在 Discord 平台使用。",

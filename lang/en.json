@@ -3948,7 +3948,7 @@
   },
   "openai": {
     "game_name": "【OpenAI】",
-    "help": "【🤖 AI Assistant】\n╭────── Chat ──────\n│ .ai / .aim / .aih — LOW / VIP MEDIUM / admin HIGH\n│ Reply to a message for context\n│\n├────── Translate ──────\n│ .ait / .aitm / .aith — to Traditional Chinese\n│ Attach .txt, .pdf, .docx, images\n│\n├────── Image gen ──────\n│ .aimage / .aimageh — admin only\n│\n├────── Limits ──────\n│ Free (not Patreon): 2500 chars\n│ Patreon VIP: higher limit + MEDIUM model\n│ https://www.patreon.com/HKTRPG\n╰──────────────",
+    "help": "【🤖 AI Assistant】\n╭────── Chat ──────\n│ .ai / .aim / .aih — LOW / VIP MEDIUM / admin HIGH\n│ Reply to a message for context\n│\n├────── Translate ──────\n│ .ait / .aitm / .aith — to Traditional Chinese\n│ Attach .txt, .pdf, .docx, images\n│\n├────── Image gen ──────\n│ .aimage / .aimageh — admin only\n│\n├────── Limits ──────\n│ Free (not Patreon): 2500 chars\n│ Patreon VIP: higher limit + MEDIUM model\n│ https://www.patreon.com/HKTRPG\n╰──────────────\n.chat aliases .ai. Reply to a Discord message for context. No separate history is stored.",
     "discord_only_translate": "Translation is only available on Discord.",
     "api_keys_missing": "OpenAI API key is not configured; AI features are unavailable.",
     "discord_only_image": "Image generation is only available on Discord.",

@@ -4,6 +4,16 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Taipei"
+    open-pull-requests-limit: 5
+    # Version updates only; security updates do not wait for this cooldown.
+    cooldown:
+      default-days: 3
+      semver-major-days: 14
+      semver-minor-days: 7
+      semver-patch-days: 3
     groups:
       dev-patches:
         applies-to: version-updates
@@ -12,8 +22,41 @@ updates:
           - "*"
         update-types:
           - patch
+      lint-minors:
+        applies-to: version-updates
+        dependency-type: development
+        patterns:
+          - "@eslint/js"
+          - "eslint"
+          - "eslint-plugin-import"
+          - "eslint-plugin-n"
+          - "eslint-plugin-unicorn"
+          - "globals"
+        update-types:
+          - minor
     labels:
       - "dependencies"
     commit-message:
-      prefix: "chore(deps)"
-      include: "scope" 
+      prefix: "chore"
+      include: "scope"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Taipei"
+    groups:
+      actions-nonmajor:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - patch
+          - minor
+    labels:
+      - "dependencies"
+    commit-message:
+      prefix: "chore"
+      include: "scope"

@@ -3052,7 +3052,7 @@
   },
   "level": {
     "game_name": "【經驗值功能】 .level (show config LevelUpWord RankWord)",
-    "help": "【⭐經驗值系統】\n╭──── 📝系統簡介 ────\n│ • 基於Mee6設計的經驗系統\n│ • 發言可獲得經驗值提升等級\n│ • 支援排名、稱號、自訂通知\n│\n├──── ⚙️基本設定 ────\n│ • .level config 11\n│   開啟並顯示升級通知\n│ • .level config 10\n│   開啟但不顯示通知\n│ • .level config 00\n│   關閉經驗值功能\n│\n├──── 📊等級查詢 ────\n│ • .level show\n│   查詢自己現在等級\n│ • .level showMe [數字]\n│   查詢群組排名(預設前5名)\n│ • .level showMeTheworld [數字]\n│   查詢世界排名(預設前6名)\n│ • .level showMeAtTheworld\n│   查詢自己的世界排名\n│\n├──── ✨自訂系統 ────\n│ ■ 升級通知及回應:\n│ • .level LevelUpWord [內容]\n│   設定升級通知文字\n│ • .level RankWord [內容]\n│   設定查詢回應文字\n│ • 加上del使用預設文字\n│ • 加上show顯示目前設定\n│\n│ ■ 稱號設定:\n│ • .level TitleWord -[LV] [稱號]\n│   設定達到等級後的稱號\n│   例: -0 無名調查員 -5 調查員 -10 記者\n│\n├──── 💬升級語及RankWord支援代碼 ────\n│ • {user.name} 使用者名稱\n│ • {user.displayName} 群暱稱\n│ • {user.level} 當前等級\n│ • {user.title} 當前稱號\n│ • {user.exp} 累積經驗值 \n│ • {user.Ranking} 目前排名\n│ • {user.RankingPer} 排名比例\n│ • {server.member_count} 總人數\n├──── 📋預設回應範例 ────\n│ {user.displayName}《{user.title}》，\n│ 你的克蘇魯神話知識現在是 {user.level}點！\n│ 現在排名是{server.member_count}人中的\n│ 第{user.Ranking}名！{user.RankingPer}！\n│ 調查經驗是{user.exp}點。\n╰──────────────",
+    "help": "【⭐經驗值系統】\n╭──── 📝系統簡介 ────\n│ • 基於Mee6設計的經驗系統\n│ • 發言可獲得經驗值提升等級\n│ • 支援排名、稱號、自訂通知\n│\n├──── ⚙️基本設定 ────\n│ • .level config 11\n│   開啟並顯示升級通知\n│ • .level config 10\n│   開啟但不顯示通知\n│ • .level config 00\n│   關閉經驗值功能\n│\n├──── 📊等級查詢 ────\n│ • .level show\n│   查詢自己現在等級\n│ • .level showMe [數字]\n│   查詢群組排名(預設前5名)\n│ • .level showMeTheworld [數字]\n│   查詢世界排名(預設前6名)\n│ • .level showMeAtTheworld\n│   查詢自己的世界排名\n│\n├──── ✨自訂系統 ────\n│ ■ 升級通知及回應:\n│ • .level LevelUpWord [內容]\n│   設定升級通知文字\n│ • .level RankWord [內容]\n│   設定查詢回應文字\n│ • 加上del使用預設文字\n│ • 加上show顯示目前設定\n│\n│ ■ 稱號設定:\n│ • .level TitleWord -[LV] [稱號]\n│   設定達到等級後的稱號\n│   例: -0 無名調查員 -5 調查員 -10 記者\n│\n├──── 💬升級語及RankWord支援代碼 ────\n│ • {user.name} 使用者名稱\n│ • {user.displayName} 群暱稱\n│ • {user.level} 當前等級\n│ • {user.title} 當前稱號\n│ • {user.exp} 累積經驗值 \n│ • {user.Ranking} 目前排名\n│ • {user.RankingPer} 排名比例\n│ • {server.member_count} 總人數\n├──── 📋預設回應範例 ────\n│ {user.displayName}《{user.title}》，\n│ 你的克蘇魯神話知識現在是 {user.level}點！\n│ 現在排名是{server.member_count}人中的\n│ 第{user.Ranking}名！{user.RankingPer}！\n│ 調查經驗是{user.exp}點。\n╰──────────────\nDiscord 管理員可用 .level channel here 指定目前頻道收取升級通知，show 查看，off 還原。",
     "line_friend_hint": "\n因為Line的機制, 如擲骰時並無顯示用家名字, 請到下列網址,和機器人任意說一句話,成為好友.\nhttps://line.me/R/ti/p/@hktrpg",
     "group_only": "你不在群組當中，請在群組中使用。",
     "title_deleted": "刪除稱號成功。現改回使用預設稱號。",
@@ -3063,6 +3063,9 @@
     "title_add_no_input": "新增失敗。 未有稱號輸入，格式為 \n.level TitleWord -(等級) (稱號).",
     "title_add_success": "新增稱號成功: \n",
     "title_add_group_only": "新增失敗。你不在群組當中，請在群組中使用。",
+    "channel_selected": "升級通知送往 <#{{id}}>。",
+    "channel_default": "升級通知在原頻道顯示。",
+    "channel_usage": ".level channel here / show / off",
     "levelup_custom_label": "現在升級語:",
     "levelup_default_label": "正在使用預設升級語:",
     "rank_custom_label": "現在查詢語:",

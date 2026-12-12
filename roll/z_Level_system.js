@@ -140,6 +140,7 @@ const Title = function (locale = DEFAULT_LOCALE) {
 const rollDiceCommand = async function ({
     inputStr,
     mainMsg,
+    channelid,
     groupid,
     userid,
     userrole,
@@ -165,6 +166,28 @@ const rollDiceCommand = async function ({
             if (botname == "Line")
                 rply.text += translate('level.line_friend_hint');
             return rply;
+        case /^channel$/i.test(mainMsg[1]): {
+            if (botname !== 'Discord' || !channelid || !groupid) {
+                rply.text = translate('common.errors.discord_only');
+                return rply;
+            }
+            rply.text = checkTools.permissionErrMsg({ locale, flag: checkTools.flag.ChkGuild, gid: groupid, role: userrole });
+            if (rply.text) return rply;
+            const action = (mainMsg[2] || 'show').toLowerCase();
+            if (!['here', 'off', 'show'].includes(action)) {
+                rply.text = translate('level.channel_usage');
+                return rply;
+            }
+            if (action !== 'show') {
+                const update = action === 'here' ? { $set: { levelChannelId: channelid } } : { $unset: { levelChannelId: 1 } };
+                await schema.trpgLevelSystem.updateOne({ groupid }, update, { upsert: action === 'here' });
+                tempSwitchV2.invalidateGroupConfig(groupid);
+            }
+            const config = await schema.trpgLevelSystem.findOne({ groupid });
+            rply.text = config?.levelChannelId ? translate('level.channel_selected', { id: config.levelChannelId })
+                : translate('level.channel_default');
+            return rply;
+        }
         // .level(0) LevelUpWord(1) TOPIC(2) CONTACT(3)
 
         case /(^[.]level$)/i.test(mainMsg[0]) && /^TitleWord$/i.test(mainMsg[1]) && /^del$/i.test(mainMsg[2]): {

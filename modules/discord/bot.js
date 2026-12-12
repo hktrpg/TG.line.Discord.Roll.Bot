@@ -698,6 +698,7 @@ const link = process.env.WEB_LINK;
 const mongo = process.env.mongoURL;
 const darkRolling = process.env.mongoURL ? require('../roll-worker/dark-rolling') : null;
 const EXPUP = require('../chat/level').EXPUP || function () { };
+const { deliverLevelUp } = require('./level-channel');
 const courtMessage = require('../chat/logs').courtMessage || function () { };
 
 const newMessage = require('../chat/message');
@@ -1667,6 +1668,8 @@ async function nonDice(message) {
 		const locale = message._hktrpgLocale || i18n.DEFAULT_LOCALE;
 		let LevelUp = await EXPUP(groupid, userid, displayname, "", membercount, "", message, locale);
 		if (groupid && LevelUp && LevelUp.text) {
+			if (await deliverLevelUp({ guild: message.guild, groupid, model: schema.trpgLevelSystem,
+				content: '<@' + userid + '>\n' + LevelUp.text })) return;
 			// Check if this is an interaction
 			if (message.isInteraction) {
 				// For interactions, we need to reply directly
@@ -3993,7 +3996,10 @@ async function finalizeDiscordParseResult(message, rplyVal, opts = {}) {
 	}
 
 	if (groupid && rplyVal.LevelUp) {
-		await SendToReplychannel({ replyText: `<@${userid}>\n${rplyVal.LevelUp}`, channelid });
+		const content = '<@' + userid + '>\n' + rplyVal.LevelUp;
+		if (!await deliverLevelUp({ guild: message.guild, groupid, model: schema.trpgLevelSystem, content })) {
+			await SendToReplychannel({ replyText: content, channelid });
+		}
 	}
 
 	if (rplyVal.discordExport) {

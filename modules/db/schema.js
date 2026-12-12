@@ -100,6 +100,7 @@ if (process.env.mongoURL) {
     models.trpgLevelSystem = mongoose.model('trpgLevelSystem', new Schema({
         groupid: { type: String, index: true },
         LevelUpWord: String,
+        levelChannelId: String,
         RankWord: String,
         Switch: { type: String, index: true },
         Hidden: { type: String },

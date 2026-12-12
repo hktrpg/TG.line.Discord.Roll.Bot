@@ -398,6 +398,12 @@ const rollDiceCommand = async function ({
 		}
 
 		case /(^cc7版創角$)|(^[.]cc7build$)/i.test(mainMsg[0]): {
+			if (/^card$/i.test(mainMsg[1])) {
+				const name = mainMsg[2] || 'Investigator';
+				rply.text = /^[\p{L}\p{N}_-]{1,30}$/u.test(name) && !mainMsg[3]
+					? buildCardCode(name) : translate('coc.card_code_usage');
+				return rply;
+			}
 			// Fully translated — do not prefix common.zh_only_notice (was wrong for en).
 			rply.text = builder.build(mainMsg[1] || 'random', mainMsg[2], translate)
 				.replaceAll(/\*5/ig, ' * 5')
@@ -2344,6 +2350,20 @@ class BuilderRegistry {
 
 function b7(translate, key, options) {
 	return (translate || getT({}))(`coc.build7_${key}`, options);
+}
+
+function buildCardCode(name) {
+	const stats = {};
+	for (const key of ['STR', 'DEX', 'POW', 'CON', 'APP', 'SIZ', 'INT', 'EDU', 'LUK']) {
+		const third = ['SIZ', 'INT', 'EDU'].includes(key) ? 6 : rollbase.Dice(6);
+		stats[key] = (rollbase.Dice(6) + rollbase.Dice(6) + third) * 5;
+	}
+	const hp = Math.floor((stats.CON + stats.SIZ) / 10);
+	const mp = Math.floor(stats.POW / 5);
+	const state = Object.entries(stats).map(([key, value]) => key + ':' + value);
+	state.push('HP:' + hp + '/' + hp, 'MP:' + mp + '/' + mp, 'SAN:' + stats.POW + '/' + stats.POW);
+	const rolls = Object.keys(stats).map(key => 'CC_' + key + ':cc {' + key + '} ' + key);
+	return '.char add name[' + name + ']~\nstate[' + state.join(';') + ';]~\nroll[' + rolls.join(';') + ';]~';
 }
 
 class Build7Char {

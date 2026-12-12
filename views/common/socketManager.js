@@ -56,9 +56,12 @@ class SocketManager {
         this.socket.on('connect', () => {
             debugLog('Socket connected successfully', 'info');
             this.resetRetryCounters();
+            if (this.retryPublicList && !this.publicListProcessed) window.requestPublicListWithRetry?.();
+            this.retryPublicList = false;
         });
 
         this.socket.on('disconnect', (reason) => {
+            this.retryPublicList = this.publicListRequestTimeouts.length > 0 && !this.publicListProcessed;
             debugLog(`Socket disconnected: ${reason}`, 'warn');
         });
 

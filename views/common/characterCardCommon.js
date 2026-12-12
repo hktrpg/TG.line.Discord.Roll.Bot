@@ -41,8 +41,6 @@ function updateNavbarTitle(text) {
         titleEl.textContent = text;
     }
 }
-// eslint-disable-next-line no-unused-vars
-let socket = socketManager.getSocket();
 // XSS Protection function (currently unused)
 function _sanitizeHtml(str) {
     const div = document.createElement('div');
@@ -180,7 +178,7 @@ function initializeVueAppsInternal(isPublic = false, templateContent = null) {
             authManager.setupLoginForm();
         } else {
             // Public page: Request public list after Vue initialization completes, using improved retry mechanism
-            this.requestPublicListWithRetry();
+            requestPublicListWithRetry();
         }
     } catch (error) {
         debugLog(`Error initializing Vue apps internal: ${error.message}`, 'error');
@@ -199,6 +197,11 @@ function requestPublicListWithRetry() {
 
         const socket = socketManager.getSocket();
         if (socket && typeof socket.emit === 'function') {
+            if (!socket.connected) {
+                socket.off('connect', requestPublicListWithRetry);
+                socket.once('connect', requestPublicListWithRetry);
+                return;
+            }
             debugLog('Requesting public card list', 'info');
             socket.emit('getPublicListInfo');
 

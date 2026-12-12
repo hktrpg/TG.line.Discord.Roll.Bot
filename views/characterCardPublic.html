@@ -116,15 +116,15 @@
         };
 
         // Load common modals
-        $("#commonModals").load("/common/characterCardModals.html", function() {
+        $("#commonModals").load("/common/characterCardModals.html", function(_response, status) {
+            if (status === "error") {
+                debugLog("Could not load card list", "error");
+                return;
+            }
             debugLog('Modals loaded', 'info');
             if (typeof wwwApplyDomI18n === 'function') wwwApplyDomI18n(document.getElementById('commonModals'));
-        });
-        
-        // Initialize Vue apps with configuration
-        setTimeout(function() {
             initializeVueApps(PAGE_CONFIG.isPublic, true);
-        }, 100);
+        });
 
         // Hide alerts initially
         $('#warning-update').hide();
@@ -141,9 +141,10 @@
 
         // Public card utility functions
         function getTheSelectedOne(index) {
-            if (cardList && cardList.list && cardList.list[index]) {
+            const cardList = cardManager.getCardList();
+            if (cardList?.list?.[index]) {
                 const selectedCard = cardList.list[index];
-                socket.emit('getPublicCardInfo', {
+                socketManager.emitGetPublicCardInfo({
                     cardId: selectedCard._id
                 });
             } else {

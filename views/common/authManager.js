@@ -135,14 +135,40 @@ class AuthManager {
      * @param {string} userPassword - 密碼
      */
     attemptAutoLogin(userName, userPassword) {
-        socket.emit('getListInfo', {
-            userName: userName,
-            userPassword: userPassword
-        });
+        this.requestLogin(userName, userPassword);
+    }
 
-        socket.once("getListInfo", (listInfo) => {
+    cancelPendingLogin() {
+        this.cancelLogin?.();
+        this.cancelLogin = null;
+    }
+
+    requestLogin(userName, userPassword, afterResponse) {
+        const client = window.socketManager?.getSocket();
+        if (!client) {
+            debugLog('Card socket not ready', 'warn');
+            return;
+        }
+        // Only one list request can be outstanding. The server replies without a request id.
+        if (this.cancelLogin) return;
+        const send = () => client.emit('getListInfo', { userName, userPassword });
+        const receive = listInfo => {
+            this.cancelPendingLogin();
             this.handleLoginResponse(listInfo);
-        });
+            afterResponse?.(listInfo);
+        };
+        const timer = setTimeout(() => {
+            this.cancelPendingLogin();
+            $('#loginModalCenter').modal('show');
+        }, 30_000);
+        this.cancelLogin = () => {
+            clearTimeout(timer);
+            client.off('connect', send);
+            client.off('getListInfo', receive);
+        };
+        client.on('getListInfo', receive);
+        client.on('connect', send);
+        if (client.connected) send();
     }
 
     /**
@@ -152,10 +178,6 @@ class AuthManager {
     handleLoginResponse(listInfo) {
         const list = listInfo.temp;
         const warningElement = document.querySelector('#warning');
-        
-        if (listInfo && listInfo.id && listInfo.id.length > 0) {
-            cardManager.getCard().gpList = listInfo.id;
-        }
         
         // 儲存JWT token
         if (listInfo.token) {
@@ -171,6 +193,8 @@ class AuthManager {
             const assignListSafely = (attemptsLeft = 10) => {
                 const cardListApp = cardManager.getCardList();
                 if (cardListApp && cardListApp.list !== undefined) {
+                    const card = cardManager.getCard();
+                    if (card && Array.isArray(listInfo.id)) card.gpList = listInfo.id;
                     cardListApp.list = list;
                     return true;
                 }
@@ -252,17 +276,11 @@ class AuthManager {
         const userPassword = userPasswordInput.value;
 
         // 儲存憑證到本地儲存
+        if (this.cancelLogin) return;
         this.saveCredentials(userName, userPassword);
 
         if (userName && userName.length >= 4 && userPassword && userPassword.length >= 6) {
-            socket.emit('getListInfo', {
-                userName: userName,
-                userPassword: userPassword
-            });
-
-            socket.on("getListInfo", (listInfo) => {
-                this.handleLoginResponse(listInfo);
-                
+            this.requestLogin(userName, userPassword, listInfo => {
                 if (listInfo.temp) {
                     $('#loginModalCenter').modal("hide");
                     $('#cardListModal').modal("show");
@@ -280,6 +298,7 @@ class AuthManager {
      * 執行登出
      */
     logout() {
+        this.cancelPendingLogin();
         const warningElement = document.querySelector('#warning');
         if (warningElement) {
             warningElement.style.display = "none";

@@ -120,7 +120,7 @@
                 initializeVueApps(IS_PUBLIC, true);
             });
 
-            socket.on('cardUpdated', function (data) {
+            socketManager.addEventListener('cardUpdated', function (data) {
                 if (data && data.success) {
                     $('#warning-update').show();
                     setTimeout(function(){ $('#warning-update').hide(); }, 3000);

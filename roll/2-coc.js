@@ -1455,7 +1455,10 @@ async function coc7({ chack, text = "", userid, groupid, channelid, userName, tr
 	let result = '';
 	let temp = rollbase.Dice(100);
 	let skillPerStyle = "";
-	const check = String(chack ?? '').split(',');
+	// Parse a single bounded dice pool. Never evaluate expressions from chat.
+	const attack = /^(\d{1,3})\((\d{1,2})d(\d{1,4})([+-]\d{1,4})?\)$/i.exec(chack);
+	if (attack && (!Number(attack[2]) || !Number(attack[3]))) return '';
+	const check = attack ? [attack[1]] : String(chack ?? '').split(',');
 	const name = String(text ?? '').split(',');
 	const checkNum = check.every(i => {
 		const trimmed = String(i).trim();
@@ -1505,6 +1508,16 @@ async function coc7({ chack, text = "", userid, groupid, channelid, userName, tr
 		}
 
 		if (name[index]) result += t('coc.check_name_suffix', { name: name[index] || '' });
+		if (attack && (skillPerStyle === 'normal' || skillPerStyle === 'criticalSuccess')) {
+			const [, target, count, sides, modifier = '0'] = attack;
+			const damage = Array.from({ length: Number(count) }, () => rollbase.Dice(Number(sides)))
+				.reduce((sum, value) => sum + value, Number(modifier));
+			result += t('coc.attack_damage', { damage });
+			if (temp === 1 || temp <= Number(target) / 5) {
+				const maximum = Number(count) * Number(sides) + Number(modifier);
+				result += t('coc.attack_extreme', { maximum, impale: maximum + damage });
+			}
+		}
 		result += '\n\n'
 		if (userid && groupid && skillPerStyle !== "failure") {
 			await dpRecorder({ userID: userid, groupid, channelid, skillName: name[index], skillPer: check[index], skillPerStyle, skillResult: temp, userName });

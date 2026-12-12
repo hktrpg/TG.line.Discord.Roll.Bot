@@ -293,7 +293,7 @@ const gameType = function () {
 }
 const prefixs = function () {
 	return [{
-		first: /^排序|排序$|^隨機|隨機$|^choice|^\.wl|^每日塔羅|^時間塔羅|^大十字塔羅|立flag|運勢|鴨霸獸|^每日笑話$|^每日動漫$|^每日一言$|^每日廢話$|^每日黃曆$|^每日毒湯$|^每日情話$|^每日靈簽$|^每日淺草簽$|^每日大事$|^每日解答$|^每日白羊$|^每日牡羊$|^每日金牛$|^每日雙子$|^每日巨蟹$|^每日獅子$|^每日處女$|^每日天秤$|^每日天平$|^每日天蠍$|^每日天蝎$|^每日射手$|^每日人馬$|^每日摩羯$|^每日山羊$|^每日水瓶$|^每日寶瓶$|^每日雙魚$/i,
+		first: /^\.?yt$|^排序|排序$|^隨機|隨機$|^choice|^\.wl|^每日塔羅|^時間塔羅|^大十字塔羅|立flag|運勢|鴨霸獸|^每日笑話$|^每日動漫$|^每日一言$|^每日廢話$|^每日黃曆$|^每日毒湯$|^每日情話$|^每日靈簽$|^每日淺草簽$|^每日大事$|^每日解答$|^每日白羊$|^每日牡羊$|^每日金牛$|^每日雙子$|^每日巨蟹$|^每日獅子$|^每日處女$|^每日天秤$|^每日天平$|^每日天蠍$|^每日天蝎$|^每日射手$|^每日人馬$|^每日摩羯$|^每日山羊$|^每日水瓶$|^每日寶瓶$|^每日雙魚$/i,
 		second: null
 	}]
 }
@@ -381,6 +381,21 @@ const rollDiceCommand = async function ({
 	if (/^隨機|^choice|隨機$|choice$/i.test(mainMsg[0]) && (mainMsg.length >= 3)) {
 		// Text version only
 		rply.text = choice(inputStr, mainMsg, translate);
+		return rply;
+	}
+	if (/^\.?yt$/i.test(mainMsg[0])) {
+		const query = inputStr.trim().replace(/^\S+/, '').trim();
+		if (!query || query.length > 120 || /https?:\/\/|[\u0000-\u001F]/i.test(query)) {
+			rply.text = translate('funny.yt_usage');
+			return rply;
+		}
+		const { searchVideo } = require('../modules/chat/video-keywords');
+		try {
+			const url = await searchVideo(query);
+			rply.text = url || translate('funny.yt_empty');
+		} catch {
+			rply.text = translate('funny.yt_unavailable');
+		}
 		return rply;
 	}
 	if (/^\.wl$/i.test(mainMsg[0]) && (mainMsg.length >= 2)) {

@@ -11,8 +11,8 @@
 
   <link rel="stylesheet" href="https://stackpath.bootstrapcdn.com/bootstrap/4.5.2/css/bootstrap.min.css"
     integrity="sha384-JcKb8q3iqJ61gNV9KGb8thSsNjpSL0n8PARn9HuZOnIxN0hoP+VmmDGMN5t9UJ0Z" crossorigin="anonymous">
-  <script src="https://cdn.jsdelivr.net/npm/vue@2.7.16/dist/vue.min.js"
-    integrity="sha384-YVYXhPGIH/Gmcr0W5Rin4PcpcsG1a4pcdUUod1CnbDEJut7XiUaJtSlNKeRLJBPk"
+  <script id="log-vue" src="https://cdn.jsdelivr.net/npm/vue@3.5.47/dist/vue.global.prod.js"
+    integrity="sha384-W2ojk88ZUPvbiuvpgICaVwPJaPCQ75znd7mMIK7bXKpHI77z7qd+ExTAvIcuXJug"
     crossorigin="anonymous"></script>
   <script src="https://d3js.org/d3.v6.min.js"
     integrity="sha384-ma33ZEb8L5emtidZhYJFZNIFdht2E8f5wHQMKQGom0aIx9rRKm86XXCjGxOISpM9"
@@ -1402,9 +1402,9 @@
       },
     };
     function initApp() {
-      return new Vue({
-        el: "#app",
-        data: {
+      return Vue.createApp({
+        /* log-render */
+        data: () => ({
           hasEncryptedPayload: !!encryptedPayload, decryptPassword: "", decryptError: "", timeRangeMode: "all",
           nearXMonths: 3, nearXYears: 2, customStartDate: "", customEndDate: "", keyword: "", msgFilter: "all", pageSize: 100,
           rawDataRef: [],
@@ -1421,7 +1421,7 @@
           heatmapMeta: { activeDays: 0, totalDays: 0, maxCount: 0, totalMessages: 0 },
           interactionPairs: [],
           unrepliedItems: []
-        },
+        }),
         computed: {
           weekdayLabels() {
             return ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].map((d) => dt(`dlogn_weekday_${d}`));
@@ -1632,7 +1632,7 @@
           });
           this.logDebug("mounted:end");
         }
-      });
+      }).mount("#app");
     }
     dlognAppVm = initApp();
   </script>

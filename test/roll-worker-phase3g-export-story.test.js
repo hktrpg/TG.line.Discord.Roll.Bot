@@ -142,7 +142,17 @@ describe('Phase 3g export/story Worker remote (spawned)', () => {
 		expect(result._rollWorkerModule).toBe('export');
 		expect(after.parseCount).toBe(before.parseCount + 1);
 		expect(String(result.text || '').length).toBeGreaterThan(0);
-		expect(result.discordExportHtml).toBeTruthy();
+		const [file, key] = result.discordExportHtml;
+		const html = readFileSync(path.join(getExportDir(), file + '.html'), 'utf8');
+		expect(html).toContain('vue.runtime.global.prod.js');
+		expect(html).toContain('Content-Security-Policy');
+		expect(html).not.toContain("'unsafe-eval'");
+		expect(html).not.toContain(SAMPLE_HISTORY.sum_messages[0].contact);
+		expect(html).not.toContain(key);
+		const payload = /window\.aesData = "(v2g\.[^"]+)";/.exec(html);
+		expect(payload).not.toBeNull();
+		const { decryptExportPayload } = require('../modules/roll-worker/export-crypto');
+		expect(decryptExportPayload(payload[1], key)).toMatchObject(SAMPLE_HISTORY.sum_messages);
 	});
 
 	it.each(['.discord txt', '.discord txt -withouttime'])('%s preserves a reply in the Worker output file', async (inputStr) => {

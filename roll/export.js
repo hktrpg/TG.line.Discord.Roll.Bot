@@ -512,7 +512,7 @@ const rollDiceCommand = async function ({
                 if (error && error.code === 'ENOENT')
                     await fs.mkdir(dir);
             }
-            data = await fs.readFile(__dirname + '/../views/discordlog-new.html', 'utf8')
+            data = require('../modules/roll-worker/export-template').getExportTemplate();
             // 在 rollDiceCommand 中使用
             let key = secureRandomString(16);
             let randomLink = secureRandomString(7);

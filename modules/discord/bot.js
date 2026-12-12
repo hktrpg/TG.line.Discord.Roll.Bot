@@ -3861,6 +3861,10 @@ async function finalizeDiscordParseResult(message, rplyVal, opts = {}) {
 	if (rplyVal.requestRollingCharacter) await handlingRequestRollingCharacter(message, rplyVal.requestRollingCharacter);
 	if (rplyVal.requestRolling) await handlingRequestRolling(message, rplyVal.requestRolling, displaynameDiscord);
 	if (rplyVal.buttonCreate) rplyVal.buttonCreate = await handlingButtonCreate(message, rplyVal.buttonCreate);
+	if (rplyVal.identityAction) {
+		const { playIdentity } = require('./private-identities');
+		rplyVal.text = await playIdentity(message, rplyVal.identityAction, __checkUserRole(groupid, message) >= 3);
+	}
 	if (rplyVal.roleReactFlag) await roleReact(channelid, rplyVal, message);
 	if (rplyVal.newRoleReactFlag) await newRoleReact(message, rplyVal);
 	if (rplyVal.discordEditMessage) await handlingEditMessage(message, rplyVal);

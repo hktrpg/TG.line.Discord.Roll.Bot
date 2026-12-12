@@ -1475,7 +1475,21 @@ function shuffleTarotIndices(length) {
 
 function pickShuffledTarotCards(translate, count, withUrl = false) {
 	const indices = shuffleTarotIndices(TarotList2.length);
-	return indices.slice(0, count).map((index) => (withUrl ? getTarotCardLine(translate, index) : getTarotLabel(translate, index)));
+	return indices.slice(0, count).map(index => {
+		const card = withUrl ? getTarotCardLine(translate, index) : getTarotLabel(translate, index);
+		return card + (withUrl ? '\n' : ' · ') + tarotReading(index, translate);
+	});
+}
+
+// Match TarotList2 order, including the separate blank card.
+function tarotReading(index, t) {
+	if (index === 156) return t('funny.read_blank');
+	const position = index % 78;
+	const orientation = index < 78 ? 'up' : 'down';
+	const pick = (key, offset) => t('funny.read_' + key).split('|')[offset];
+	if (position < 22) return pick('major_' + orientation, position);
+	const minor = position - 22;
+	return pick('suits', Math.floor(minor / 14)) + ' · ' + pick('minor_' + orientation, minor % 14);
 }
 
 function MultiDrawTarot(text, text2, type, translate) {

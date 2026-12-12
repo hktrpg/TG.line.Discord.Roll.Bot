@@ -8,17 +8,13 @@
 <head>
     <!-- Required meta tags -->
     <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://code.jquery.com https://code.iconify.design">
     <script src="/common/www-locale-head.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
     <!-- Bootstrap CSS -->
     <script src="/socket.io/socket.io.js"></script>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@4.5.3/dist/css/bootstrap.min.css"
         integrity="sha384-TX8t27EcRE3e/ihU7zmQxVncDAy5uIKz4rEkgIXeMed4M0jlfIDPvg6uqKI2xXr2" crossorigin="anonymous">
-    <!-- production version, optimized for size and speed -->
-    <script src="https://unpkg.com/vue@3.4.21/dist/vue.global.prod.js"
-        integrity="sha384-6pS1WSZJY7wOk6qQTa9C9U2W1/qzqL7iYoMil7qn9KFeN5fZDAwIExgCd7U5AH+X"
-        crossorigin="anonymous"></script>
-
 
     <title>劇場 @ HKTRPG</title>
   <link rel="stylesheet" href="css/app-shell.css">
@@ -37,6 +33,16 @@
         crossorigin="anonymous" />
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pixi.js/5.3.7/pixi.min.js"
         integrity="sha384-Mz8WEKgcohh4IeO8ZOLkGk0l2r9dBLlMgJ6HjvPUPTHRiOsUvG7elGcVnfjuqdxk"
+        crossorigin="anonymous"></script>
+    <script>
+        // Pixi 5.3.7's adapter calls systemCheck to choose its static shader path.
+        // Report the known restriction without probing new Function under CSP.
+        PIXI.systems.ShaderSystem.prototype.systemCheck = function () {
+            throw new Error('Dynamic shader compilation is disabled');
+        };
+    </script>
+    <script src="https://cdn.jsdelivr.net/npm/@pixi/unsafe-eval@5.3.7/dist/unsafe-eval.min.js"
+        integrity="sha384-n0oR3+0LA/1qnp6JV7WUfXjf9mWWnbsYgIJtYe/zEPHbCOmuERAmqBBFNhV0B+Ei"
         crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/pixi-filters@3.1.1/dist/pixi-filters.js"
         integrity="sha384-BeIwvsY+Oj0z+HiN4a0n0AL39T/XkFOaN223H6HD77mAsBTwYEbF0ioLhDFnzpi3"
@@ -184,11 +190,7 @@
                         </div>
                         <div class="card p-2">
                             <select multiple="multiple" name="states[]" id="v-model-select-dynamic"
-                                class="js-example-basic-multiple" v-model="select">
-                                <option v-for="(item,index) in list" v-bind:value="index">
-                                    {{ index }} {{ item.appType }}
-                                </option>
-                            </select>
+                                class="js-example-basic-multiple"></select>
                         </div>
                         <div class="accordion" id="accordionExample">
                             <div class="form-check">
@@ -506,10 +508,6 @@
             if (window.wwwI18n?.ready) await window.wwwI18n.ready;
             createText(tt('demo_text'));
         })();
-        app.stage.sortChildren();
-
-
-
 
         Dropzone.autoDiscover = false;
         //  let canvas = new fabric.Canvas('canvas');
@@ -519,8 +517,7 @@
         let readerBG = new FileReader();
         readerBG.onload = function (event) {
             let data = event.target.result;
-            createBG(data)
-            app.stage.sortChildren();
+            createBG(data);
         };
         //https://image.uc.cn/s/wemedia/s/upload/2019/f52f475f3b29f1f1628050f8ddddc4a5.jpg
         imgUploadBG.on("addedfile", function (file) {
@@ -535,8 +532,7 @@
         let readerCharacter = new FileReader();
         readerCharacter.onload = function (event) {
             let data = event.target.result;
-            createCharacter(data)
-            app.stage.sortChildren();
+            createCharacter(data);
         };
         //https://image.uc.cn/s/wemedia/s/upload/2019/f52f475f3b29f1f1628050f8ddddc4a5.jpg
         imgUploadCharacter.on("addedfile", function (file) {
@@ -550,8 +546,7 @@
         let readerDialogBox = new FileReader();
         readerDialogBox.onload = function (event) {
             let data = event.target.result;
-            createDialogBox(data)
-            app.stage.sortChildren();
+            createDialogBox(data);
         };
         //https://image.uc.cn/s/wemedia/s/upload/2019/f52f475f3b29f1f1628050f8ddddc4a5.jpg
         imgUploadDialogBox.on("addedfile", function (file) {
@@ -577,26 +572,15 @@
         }
 
         function selectAll() {
-            $('#v-model-select-dynamic').select2('destroy').find('option').prop('selected', 'selected').end().select2({
-                closeOnSelect: false,
-                placeholder: tt('select_layer_placeholder'),
-                allowClear: true,
-                scrollAfterSelect: true
-            });
+            $('#v-model-select-dynamic').find('option').prop('selected', true).end().trigger('change');
         }
 
         function filterON() {
-            //$('input[name^="complete"]:checked').length;
-            // character.filters = [blurFilter];
-            let num = $('#v-model-select-dynamic option:selected');
-            let filterSelected = $('.form-check-input:checkbox:checked');
-            let filters = []
-            for (let index = 0; index < filterSelected.length; index++) {
-                if (filterSelected[index].value)
-                    filters.push(eval(filterSelected[index].value))
-            }
-            for (let index = 0; index < num.length; index++) {
-                app.stage.children[num[index].value].filters = filters
+            const filters = Array.from(document.querySelectorAll('.form-check-input:checked'),
+                input => availableFilters.get(input.value)).filter(Boolean);
+            for (const option of document.getElementById('v-model-select-dynamic').selectedOptions) {
+                const layer = app.stage.children[option.index];
+                if (layer) layer.filters = filters;
             }
         }
 
@@ -636,8 +620,7 @@
             //  dialogBox.filters = [filter];
             // add it to the stage
             app.stage.addChild(dialogBox);
-            app.stage.sortChildren();
-            if (selectList) selectList.updateList()
+            refreshLayerList();
 
         }
 
@@ -673,7 +656,7 @@
                 .on('pointermove', onDragMove);
 
             app.stage.addChild(basicText);
-            if (selectList) selectList.updateList()
+            refreshLayerList();
             textY += 35;
         }
 
@@ -708,9 +691,7 @@
             character.y = Math.floor(Math.random() * (app.screen.height * 0.40) + app.screen
                 .height * 0.2);
             app.stage.addChild(character);
-            if (selectList) {
-                selectList.updateList()
-            }
+            refreshLayerList();
         }
 
         function clearText() {
@@ -720,7 +701,7 @@
                     app.stage.removeChild(app.stage.children[index]);
 
             }
-            selectList.updateList()
+            refreshLayerList();
 
         }
 
@@ -779,7 +760,7 @@
             background.y = app.screen.height * .5
             background.zIndex = -100;
             app.stage.addChild(background);
-            if (selectList) selectList.updateList()
+            refreshLayerList();
         }
 
         function onDragStart(event) {
@@ -830,7 +811,7 @@
                     //待整
                     if (shiftDown) {
                         e.currentTarget.parent.removeChild(e.currentTarget);
-                        selectList.updateList()
+                        refreshLayerList();
                     }
                     this.__firstRightClick = false;
                 } else {
@@ -895,7 +876,7 @@
                     app.stage.removeChild(app.stage.children[index]);
 
             }
-            selectList.updateList()
+            refreshLayerList();
         }
 
         function roll(number) {
@@ -916,7 +897,7 @@
                 .on('pointerupoutside', onDragEnd)
                 .on('pointermove', onDragMove);
             app.stage.addChild(rollText);
-            selectList.updateList()
+            refreshLayerList();
         }
         //handdel right click
         document.addEventListener('contextmenu', e => {
@@ -933,27 +914,14 @@
         });
 
 
-        let selectList = Vue.createApp({
-            data() {
-                return {
-                    list: app.stage.children,
-                    value: ''
-                }
+        function refreshLayerList() {
+            app.stage.sortChildren();
+            const select = document.getElementById('v-model-select-dynamic');
+            select.replaceChildren(...app.stage.children.map((item, index) =>
+                new Option(index + ' ' + (item.appType || ''), String(index))));
+            $(select).trigger('change.select2');
+        }
 
-            },
-            methods: {
-                updateList: function () {
-                    this.list = Object.assign({}, app.stage.children)
-                    $('#v-model-select-dynamic').select2('destroy').find('option').prop('selected',
-                        false).end().select2({
-                        closeOnSelect: false,
-                        placeholder: tt('select_layer_placeholder'),
-                        allowClear: true,
-                        scrollAfterSelect: true
-                    });
-                }
-            }
-        }).mount('#v-model-select-dynamic')
         const blurFilter = new PIXI.filters.BlurFilter();
         const AsciiFilter = new PIXI.filters.AsciiFilter();
         const BulgePinchFilter = new PIXI.filters.BulgePinchFilter();
@@ -963,7 +931,10 @@
         const CRTFilter = new PIXI.filters.CRTFilter();
         const ConvolutionFilter = new PIXI.filters.ConvolutionFilter();
         const ColorOverlayFilter = new PIXI.filters.ColorOverlayFilter();
-        //      
+        const availableFilters = new Map(Object.entries({
+            blurFilter, AsciiFilter, BulgePinchFilter, ColorReplaceFilter, DotFilter,
+            NoiseFilter, CRTFilter, ConvolutionFilter, ColorOverlayFilter
+        }));
     </script>
     <!-- Latest compiled and minified CSS -->
     <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css"

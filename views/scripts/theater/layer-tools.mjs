@@ -10,14 +10,21 @@ import { diceFlags, diceOnly } from './roll.mjs';
 export const blendNames = ['正常', '色彩增值', '濾色', '覆蓋', '柔光', '差值'];
 
 export function raiseAtPoint(editor, event) {
-    if (event.button !== 0 || editor.busy()) return;
+    if (event.button !== 0 || event.shiftKey || event.ctrlKey || event.metaKey || editor.busy()) return;
     const { title, indices } = editor.layersAt(event);
     const index = indices[0];
     const list = editor.layers();
     const layer = list[index];
     // A double click on empty scenery must not cover the actors with the backdrop.
     if (title || !layer || layer.locked || layer.kind === 'background' || index === list.length - 1) return;
-    editor.reorder(index, list.length - 1);
+    // The multi-select studio moves the selection as a unit. Keep group edits explicit.
+    const selected = editor.selection?.();
+    if (selected) {
+        if (editor.picking() || selected.indices.length !== 1 || selected.active !== index) return;
+        editor.reorder('front');
+    } else {
+        editor.reorder(index, list.length - 1);
+    }
 }
 
 export function initLayerTools(editor) {
@@ -35,6 +42,9 @@ export function initLayerTools(editor) {
     document.addEventListener('cut', useSystemClipboard);
     const transform = createTransform(editor, done);
     const selection = createSelection(stage, point, editor.insertParts, transform.close);
+    stage.addEventListener('dblclick', (event) => {
+        if (!selection.active && !transform.active) raiseAtPoint(editor, event);
+    });
     function done() {
         selection.close();
         transform.close();
@@ -212,9 +222,6 @@ export function initLayerTools(editor) {
     });
     document.querySelector('.pagehead').addEventListener('contextmenu', (event) => open(event));
     $('showDesk').addEventListener('contextmenu', stageMenu);
-    stage.addEventListener('dblclick', (event) => {
-        if (!selection.active && !transform.active) raiseAtPoint(editor, event);
-    });
     const skip = (e) =>
         e.defaultPrevented ||
         e.isComposing ||

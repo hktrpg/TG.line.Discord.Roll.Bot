@@ -163,6 +163,20 @@ for (const indices of [[], [0], [2, 1], [3, 1]]) {
 }
 assert.deepEqual(moves, [[1, 3]], 'Only raise the foremost editable object at the pointer.');
 
+hits.indices = [1, 0];
+const actions = [];
+const multiEditor = {
+    ...editor,
+    picking: () => false,
+    selection: () => ({ indices: [1], active: 1 }),
+    reorder: (action) => actions.push(action),
+};
+raiseAtPoint(multiEditor, primary);
+raiseAtPoint(multiEditor, { ...primary, shiftKey: true });
+raiseAtPoint({ ...multiEditor, picking: () => true }, primary);
+raiseAtPoint({ ...multiEditor, selection: () => ({ indices: [0, 1], active: 1 }) }, primary);
+assert.deepEqual(actions, ['front']);
+
 const { cornerScale } = await import('../../views/scripts/theater/transform.mjs');
 const { hkCommand, publicRoll, recallResult } = await import('../../views/scripts/theater/roll.mjs');
 const { rollFrame } = await import('../../views/scripts/theater/share.mjs');

@@ -385,7 +385,7 @@ const rollDiceCommand = async function ({
 	}
 	if (/^\.?yt$/i.test(mainMsg[0])) {
 		const query = inputStr.trim().replace(/^\S+/, '').trim();
-		if (!query || query.length > 120 || /https?:\/\/|[\u0000-\u001F]/i.test(query)) {
+		if (!query || query.length > 120 || /https?:\/\//i.test(query) || /\p{Cc}/u.test(query)) {
 			rply.text = translate('funny.yt_usage');
 			return rply;
 		}

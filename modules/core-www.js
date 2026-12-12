@@ -27,6 +27,7 @@ const { resolveCharacterAction, replayCharacterAction } = require('./www/charact
 const deferQueue = require('./roll-worker/defer-queue');
 const { buildBusEtaShortcut } = require('./www/bus-shortcut.js');
 const i18n = require('./i18n/i18n.js');
+const { registerRollSystems, webRollFiles, isWebRoll } = require('./www/roll-systems.js');
 const patreonTiers = require('./patreon/patreon-tiers.js');
 const patreonSync = require('./patreon/patreon-sync.js');
 const schema = require('./db/schema.js');
@@ -526,6 +527,8 @@ www.get('/api/local', async (req, res) => {
     }
 });
 
+registerRollSystems(www, { rejectIfApiRateLimited, resolveWwwLocale });
+
 www.get('/api/dice-commands', async (req, res) => {
     if (await rejectIfApiRateLimited(req, res)) return;
     await i18n.init();
@@ -533,18 +536,15 @@ www.get('/api/dice-commands', async (req, res) => {
     const t = i18n.createTranslator(locale);
     const i18nParams = { locale, t };
     const rollDir = path.join(process.cwd(), 'roll');
-    const files = fs.readdirSync(rollDir);
     const commandsData = [];
 
-    const ignoredFiles = ['z_', 'rollbase', 'demo', 'export', 'forward', 'help', 'init', 'request-rolling', 'token', 'edit'];
-
-    for (const file of files) {
-        if (file.endsWith('.js') && !ignoredFiles.some(prefix => file.startsWith(prefix))) {
+    for (const file of webRollFiles(rollDir)) {
+        {
             try {
                 const modulePath = path.join(rollDir, file);
                 const commandModule = require(modulePath);
 
-                if (commandModule.webCommand !== false && commandModule.discordCommand && commandModule.gameName && commandModule.getHelpMessage) {
+                if (isWebRoll(commandModule)) {
                     const gameName = commandModule.gameName(i18nParams);
                     const helpMessage = await commandModule.getHelpMessage(i18nParams);
                     const commands = [];

@@ -6,10 +6,8 @@ import {
     layer,
     scene,
     example,
-    names,
     render,
     paintLayer,
-    src,
     valid,
     loadImages,
     releaseModels,
@@ -19,6 +17,16 @@ import { initSceneLibrary, sceneFile } from './scene-library.mjs';
 import { createHistory } from './history.mjs';
 import { openStore } from './storage.mjs';
 import { initAccount } from './account.mjs';
+import {
+    layerSelection,
+    pickLayer,
+    reorderStack,
+    positions,
+    translated,
+    aligned,
+    clipboardLayers,
+} from './layer-stack.mjs';
+import { initLayerPanel, drawGroup } from './layer-panel.mjs';
 import { rasterPart } from './selection.mjs';
 import { initLayerTools, blendNames } from './layer-tools.mjs';
 import { initTitles } from './title.mjs';
@@ -35,7 +43,7 @@ let project,
     images,
     store,
     idx = 0,
-    selected = 0,
+    selected = layerSelection(-1),
     drag,
     boxes = [],
     titleRect,
@@ -46,6 +54,7 @@ let project,
     lastPaint,
     spinUntil = 0;
 let tools,
+    panel,
     refreshTitles,
     refreshScript,
     rollUI,
@@ -57,7 +66,9 @@ let tools,
 const stage = $('stage'),
     current = () => project.scenes[idx],
     layers = () => current().layers,
-    chosen = () => layers()[selected];
+    chosen = () => layers()[selected.active],
+    selectedLayers = () => selected.indices.map((i) => layers()[i]),
+    rollLayer = () => (selected.indices.length === 1 ? chosen() : undefined);
 const bound = (n, max) => Math.max(0, Math.min(n, max));
 const padded = (n) => String(n).padStart(2, '0');
 function status(text) {
@@ -113,6 +124,7 @@ async function restoreEdit(redo) {
                 images = cache;
                 idx = state.idx;
                 selected = state.selected;
+                panel.endMultiple();
                 spinUntil = 0;
                 rollUI?.reset();
                 update();
@@ -178,6 +190,7 @@ function paint(time = 0) {
     });
     $('stageFrame').style.setProperty('--aspect', stage.width / stage.height);
     tools?.refresh();
+    if (!playing && selected.indices.length > 1) drawGroup(stage, selected, boxes);
 }
 function animate(now) {
     if (!playing && now >= spinUntil) {
@@ -326,7 +339,7 @@ function update() {
     $('next').disabled = idx === project.scenes.length - 1;
     paint();
     timeline();
-    stack();
+    panel.render();
     props();
     rollUI?.syncLayer();
     refreshScript?.();
@@ -334,9 +347,10 @@ function update() {
 function goto(i, auto = false) {
     tools?.done();
     pickedLayer = null;
+    panel?.endMultiple();
     if (!auto) stop();
     idx = bound(i, project.scenes.length - 1);
-    selected = layers().length - 1;
+    selected = layerSelection(layers().length - 1);
     drag = null;
     spinUntil = 0;
     rollUI?.reset();
@@ -385,23 +399,55 @@ function show(auto) {
     tools.done();
     $('showDesk').append($('surface'), $('toolStrip'), document.querySelector('.transport'));
     $('show').showModal();
+    if (!auto) paint();
     if (auto && !playing) play();
 }
-function select(i) {
+function select(i, options) {
     pickedLayer = null;
-    if (selected !== i) tools?.changeLayer();
-    selected = i;
-    stack();
+    const next = pickLayer(selected, i, options);
+    if (selected.indices.length > 1 || next.indices.length > 1) tools.done();
+    else if (selected.active !== i) tools.changeLayer();
+    selected = next;
+    panel.render();
     props();
     rollUI.syncLayer(true);
+    if (selected.indices.length > 1 && !playing) drawGroup(stage, selected, boxes);
 }
-function reorder(from, to) {
-    if (layers()[from]?.locked || from === bound(to, layers().length - 1)) return;
+function reorder(target) {
+    const next = reorderStack(layers(), selected, target);
+    if (!next) return;
     tools.done();
+    stop();
     edits.before();
-    selected = move(layers(), from, to);
+    current().layers = next.layers;
+    selected = next.selection;
+    update();
     changed();
-    select(selected);
+}
+function editGroup(values) {
+    const group = selectedLayers();
+    if (!group.some((l) => Object.entries(values).some(([k, v]) => l[k] !== v))) return;
+    stop();
+    edits.before();
+    for (const l of group) Object.assign(l, values);
+    update();
+    changed();
+}
+function positionLayers(points, gesture) {
+    if (!points.some(({ layer, x, y }) => layer.x !== x || layer.y !== y)) return;
+    if (gesture)
+        edits.before(gesture, () =>
+            gesture.points.every(({ layer, x, y }) => layer.x === x && layer.y === y),
+        );
+    else edits.before();
+    for (const { layer, x, y } of points) Object.assign(layer, { x, y });
+    changed();
+    if (!gesture) props();
+}
+function align(action) {
+    stop();
+    const items = selected.indices.map((i) => ({ layer: layers()[i], frame: boxes[i] }));
+    positionLayers(aligned(items, action, stage.width, stage.height));
 }
 function edit(target, values) {
     if (Object.entries(values).every(([key, value]) => target[key] === value)) return;
@@ -412,81 +458,23 @@ function edit(target, values) {
     changed();
 }
 function removeLayer() {
-    if (!chosen() || chosen().locked) return;
+    if (!chosen() || selectedLayers().some((l) => l.locked)) return;
     tools.done();
+    stop();
     edits.before();
-    layers().splice(selected, 1);
-    selected = Math.min(selected, layers().length - 1);
+    const first = selected.indices[0];
+    current().layers = layers().filter((_, i) => !selected.indices.includes(i));
+    selected = layerSelection(Math.min(first, layers().length - 1));
+    panel.endMultiple();
     prune();
     update();
     changed();
-}
-let dragging;
-function stack() {
-    const rows = layers().map((l, i) => {
-        const row = node('div', undefined, 'layer' + (i === selected ? ' selected' : ''));
-        row.draggable = !l.locked;
-        row.addEventListener('contextmenu', (event) => tools.open(event, i));
-        row.addEventListener('dragstart', (e) => {
-            dragging = l;
-            e.dataTransfer.setData('text/plain', 'layer');
-        });
-        row.addEventListener('dragover', (e) => {
-            if (dragging) e.preventDefault();
-        });
-        row.addEventListener('dragend', () => (dragging = null));
-        row.addEventListener('drop', (e) => {
-            e.preventDefault();
-            const j = layers().indexOf(dragging);
-            if (j !== -1) reorder(j, i);
-            dragging = null;
-        });
-        const pick = button('', () => select(i), 'pick');
-        const grip = node('span', undefined, 'grip');
-        grip.append(icon('grip'));
-        if (l.kind === 'model') {
-            const badge = node('span', undefined, 'swatch');
-            badge.append(icon('model'));
-            pick.append(badge);
-        } else if (l.asset) {
-            const img = node('img');
-            img.src = src(project, l.asset);
-            img.alt = '';
-            pick.append(img);
-        } else {
-            const swatch = node('span', undefined, 'swatch');
-            swatch.append(icon(l.kind));
-            pick.append(swatch);
-        }
-        const title = node('span');
-        title.append(
-            node('strong', l.name),
-            node('small', names[l.kind] + (l.locked ? ' · ' + labelText('已鎖定') : '')),
-        );
-        pick.append(title);
-        const eye = button(
-            '',
-            () => {
-                edits.before();
-                l.visible = !l.visible;
-                stack();
-                changed();
-            },
-            'icon bare',
-            l.visible ? 'eye' : 'hidden',
-        );
-        eye.setAttribute('aria-label', (l.visible ? labelText('隱藏') : labelText('顯示')) + l.name);
-        const more = button('', (e) => tools.open(e, i), 'icon bare', 'more');
-        more.setAttribute('aria-label', labelText('管理') + l.name);
-        row.append(grip, pick, eye, more);
-        return row;
-    });
-    $('layerList').replaceChildren(...rows.reverse());
 }
 function props() {
     const l = chosen(),
         dest = $('properties');
     dest.replaceChildren();
+    if (selected.indices.length > 1) return panel.groupProps(dest);
     if (!l) {
         dest.append(node('p', labelText('新增圖層開始編輯。')));
         return;
@@ -614,18 +602,19 @@ function props() {
     field(position, labelText('縮放'), 'scale', { min: 20, max: 200, unit: '%' });
     field(position, labelText('旋轉'), 'rotation', { min: -180, max: 180, unit: '°', defaultValue: 0 });
 }
-function add(l, asset, index) {
+function add(l, asset) {
     tools.done();
     stop();
     if (layers().length >= 16) throw new Error(labelText('每幕最多 16 個圖層。'));
-    const i = index ?? (l.kind === 'background' ? 0 : layers().length);
+    const i = l.kind === 'background' ? 0 : layers().length;
     edits.before();
     if (asset) {
         project.assets[l.asset] = asset.data;
         images.set(l.asset, asset.image);
     }
     layers().splice(i, 0, l);
-    selected = i;
+    selected = layerSelection(i);
+    panel.endMultiple();
     if (l.kind === 'dice') {
         spinUntil = performance.now() + 650;
         startAnim();
@@ -795,14 +784,14 @@ async function readImage(file) {
         throw new Error(labelText('圖片格式不支援或超過專案容量。'));
     return { id, data, image };
 }
-async function insertLayers(items, assets, replace = 0) {
+async function insertLayers(items, assets, { replace = 0, selectAll = false } = {}) {
     stop();
     const origin = current(),
         revision = authorVersion,
-        original = chosen();
+        original = selected;
     if (layers().length + items.length - replace > 16) throw new Error(labelText('每幕最多 16 個圖層。'));
     const list = [...layers()];
-    const position = selected + 1 - replace;
+    const position = (selected.indices.at(-1) ?? -1) + 1 - replace;
     list.splice(position, replace, ...items);
     const scenes = [...project.scenes];
     scenes[idx] = { ...origin, layers: list };
@@ -810,35 +799,37 @@ async function insertLayers(items, assets, replace = 0) {
     const retained = Object.entries(project.assets).filter(([id]) => used.has(id));
     const draft = { ...project, scenes, assets: { ...Object.fromEntries(retained), ...assets } };
     const cache = await loadImages(draft, images);
-    if (revision !== authorVersion || current() !== origin || chosen() !== original || loading) {
+    if (revision !== authorVersion || current() !== origin || selected !== original || loading) {
         releaseModels(cache, images);
         throw new Error(labelText('場景已變更，請重試。'));
     }
-    edits.before();
     tools.done();
+    edits.before();
     releaseModels(images, cache);
     images = cache;
     project.assets = draft.assets;
     origin.layers = list;
-    selected = items.length > 0 ? position + items.length - 1 : Math.min(position, list.length - 1);
+    const active = items.length > 0 ? position + items.length - 1 : Math.min(position, list.length - 1);
+    selected = selectAll
+        ? layerSelection(
+              active,
+              items.map((_, i) => position + i),
+          )
+        : layerSelection(active);
+    panel.endMultiple();
     update();
     changed();
 }
-function paste(l, data) {
-    const assets = {};
-    if (data) {
-        if (project.assets[l.asset] && project.assets[l.asset] !== data)
-            l.asset = l.asset.split('-')[0] + '-' + crypto.randomUUID();
-        assets[l.asset] = data;
-    }
-    return insertLayers([l], assets);
+function paste(parts) {
+    const { items, assets } = clipboardLayers(parts, project.assets);
+    return insertLayers(items, assets, { selectAll: true });
 }
 function insertParts(parts, replace = 0) {
     const assets = Object.fromEntries(parts.map(({ layer, data }) => [layer.asset, data]));
     return insertLayers(
         parts.map((part) => part.layer),
         assets,
-        replace,
+        { replace },
     );
 }
 function flatten(count) {
@@ -846,7 +837,9 @@ function flatten(count) {
     cv.width = stage.width;
     cv.height = stage.height;
     const ctx = cv.getContext('2d');
-    const list = layers().slice(selected - count + 1, selected + 1);
+    const end = selected.indices.at(-1) + 1;
+    const list = layers().slice(end - count, end);
+    if (list.length !== count || list.some((l) => l.locked || !l.visible)) return;
     for (const l of list) paintLayer(ctx, l, images, 0, cv.width, cv.height);
     const part = rasterPart(cv, chosen().name, list);
     if (!part) throw new Error(labelText('選區沒有可用像素。'));
@@ -869,7 +862,15 @@ function layersAt(event) {
     return { title: overTitle(x, y), indices };
 }
 function canvasControls(shareRoll) {
-    tools = initLayerTools({
+    const editor = {
+        project: () => project,
+        selection: () => selected,
+        selectedLayers,
+        editGroup,
+        align,
+        positionLayers,
+        endMultiple: () => panel.endMultiple(),
+        picking: () => panel.picking(),
         chosen,
         current,
         layers,
@@ -896,11 +897,10 @@ function canvasControls(shareRoll) {
         flatten,
         go: goto,
         remove: removeLayer,
-        box: () => boxes[selected],
+        box: () => boxes[selected.active],
         images: () => images,
         asset: (id) => project.assets[id],
         busy: () => loading || drag || playing,
-        duplicate: (l) => add(structuredClone(l), null, selected + 1),
         titles: () => {
             if ($('show').open) $('show').close();
             tab('effects');
@@ -920,41 +920,37 @@ function canvasControls(shareRoll) {
                 asset,
             );
         },
-    });
+    };
+    tools = initLayerTools(editor);
+    panel = initLayerPanel({ ...editor, open: tools.open });
     stage.addEventListener('pointerdown', (e) => {
         if (playing || !e.isPrimary || e.button !== 0 || tools.down(e)) return;
         const { title, indices } = layersAt(e);
         // A deliberate stack pick gets the next drag, even under another layer.
-        const picked = pickedLayer === chosen() && indices.includes(selected);
+        const picked = pickedLayer === chosen() && indices.includes(selected.active);
         pickedLayer = null;
         if (title && !picked) {
             if (!$('show').open) tab('effects');
             return;
         }
-        const i = picked ? selected : indices[0];
+        const i = picked ? selected.active : indices[0];
         if (i === undefined) return;
         if (!$('show').open) tab('layers');
-        select(i);
-        const l = chosen();
-        if (l.locked) return;
+        if (e.shiftKey || e.ctrlKey || e.metaKey) return select(i, { toggle: true });
+        if (!selected.indices.includes(i) || selected.indices.length === 1) select(i);
+        const group = selectedLayers();
+        if (group.some((l) => l.locked)) return;
         const [x, y] = point(e);
-        drag = { l, dx: (x * W) / stage.width - l.x, dy: (y * H) / stage.height - l.y, id: e.pointerId };
+        drag = { points: positions(group), x, y, id: e.pointerId };
         stage.setPointerCapture(e.pointerId);
     });
     stage.addEventListener('pointermove', (e) => {
         if (!drag) return tools.move(e);
         if (drag.id !== e.pointerId) return;
         const [x, y] = point(e);
-        const nextX = Math.round(bound((x * W) / stage.width - drag.dx, W)),
-            nextY = Math.round(bound((y * H) / stage.height - drag.dy, H));
-        const l = drag.l,
-            startX = l.x,
-            startY = l.y;
-        if (nextX === startX && nextY === startY) return;
-        edits.before(drag, () => l.x === startX && l.y === startY);
-        l.x = nextX;
-        l.y = nextY;
-        changed();
+        const dx = Math.round(((x - drag.x) * W) / stage.width);
+        const dy = Math.round(((y - drag.y) * H) / stage.height);
+        positionLayers(translated(drag.points, dx, dy), drag);
     });
     stage.addEventListener('lostpointercapture', () => {
         tools.end();
@@ -984,8 +980,9 @@ function showCue(cue, index) {
         list.push(target);
     }
     Object.assign(target, cue, { visible: true, opacity: target.opacity || 100 });
-    if (chosen() !== target) tools.done();
-    selected = list.indexOf(target);
+    if (chosen() !== target || selected.indices.length > 1) tools.done();
+    selected = layerSelection(list.indexOf(target));
+    panel.endMultiple();
     s.cueIndex = index;
     update();
     changed();
@@ -1098,7 +1095,7 @@ async function studio() {
         throw error;
     }
     $('studio').hidden = false;
-    selected = layers().length - 1;
+    selected = layerSelection(layers().length - 1);
     for (const b of document.querySelectorAll('[data-tab]'))
         b.addEventListener('click', () => tab(b.dataset.tab));
     for (const id of ['tone', 'particle', 'shade', 'seconds', 'transition']) {
@@ -1136,6 +1133,7 @@ async function studio() {
         document
             .querySelector('.stagepanel')
             .append($('surface'), $('toolStrip'), document.querySelector('.transport'));
+        paint();
     });
     $('prev').addEventListener('click', () => goto(idx - 1));
     $('next').addEventListener('click', () => goto(idx + 1));
@@ -1170,7 +1168,7 @@ async function studio() {
         shareRoll,
         add,
         scene: current,
-        selected: chosen,
+        selected: rollLayer,
         beforeChange: () => edits.before(),
         change: changed,
     });

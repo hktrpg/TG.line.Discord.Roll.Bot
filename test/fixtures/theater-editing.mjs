@@ -198,3 +198,75 @@ for (const titleStyle of titleStyles) {
 }
 titles.scenes[0].titleStyle = 'unknown';
 assert.ok(!valid(titles));
+
+const { layerSelection, pickLayer, reorderStack, positions, translated, aligned, clipboardLayers } =
+    await import('../../views/scripts/theater/layer-stack.mjs');
+const initial = layerSelection(3);
+const pair = pickLayer(initial, 1, { toggle: true });
+assert.deepEqual(pair.indices, [1, 3]);
+assert.deepEqual(initial.indices, [3]);
+assert.deepEqual(pickLayer(pair, 1, { toggle: true }), initial);
+const range = pickLayer(initial, 0, { range: true });
+assert.deepEqual(range.indices, [0, 1, 2, 3]);
+assert.deepEqual(pickLayer(range, 2, { range: true }).indices, [2, 3]);
+assert.deepEqual(layerSelection(-1).indices, []);
+const stack = Array.from({ length: 5 }, (_, index) => ({ index }));
+const moved = reorderStack(stack, pair, 'front');
+assert.deepEqual(
+    moved.layers.map((l) => l.index),
+    [0, 2, 4, 1, 3],
+);
+assert.deepEqual(moved.selection, layerSelection(3, [3, 4]));
+assert.equal(reorderStack(moved.layers, moved.selection, 'up'), null);
+assert.deepEqual(
+    reorderStack(stack, range, 'up').layers.map((l) => l.index),
+    [4, 0, 1, 2, 3],
+);
+assert.deepEqual(
+    reorderStack(stack, pair, 0).layers.map((l) => l.index),
+    [1, 3, 0, 2, 4],
+);
+assert.deepEqual(
+    stack.map((l) => l.index),
+    [0, 1, 2, 3, 4],
+);
+stack[3].locked = true;
+assert.equal(reorderStack(stack, pair, 'back'), null);
+
+const members = [
+    { x: 10, y: 200 },
+    { x: 400, y: 670 },
+];
+const starts = positions(members);
+const movedPoints = translated(starts, -600, 300);
+assert.deepEqual(
+    movedPoints.map(({ x, y }) => [x, y]),
+    [
+        [0, 250],
+        [390, 720],
+    ],
+);
+assert.deepEqual(translated(starts, 0, 0), starts);
+
+const rectangles = [100, 200, 500].map((x) => ({
+    layer: { x: x * 2, y: 360 },
+    frame: { edge: (u, side) => ({ x: x + 20 * u, y: 320 + 80 * side }) },
+}));
+const coordinates = (action) => aligned(rectangles, action, 640, 720).map((v) => v.x);
+assert.deepEqual(coordinates('left'), [200, 200, 200]);
+assert.deepEqual(coordinates('centerX'), [600, 600, 600]);
+assert.deepEqual(coordinates('right'), [1000, 1000, 1000]);
+assert.deepEqual(coordinates('spaceX'), [200, 600, 1000]);
+assert.equal(aligned([rectangles[0]], 'right', 640, 720)[0].x, 1240);
+assert.equal(aligned([rectangles[0]], 'top', 640, 720)[0].y, 40);
+assert.deepEqual(aligned(rectangles.slice(0, 2), 'spaceX', 640, 720), []);
+rectangles[0].layer.locked = true;
+assert.deepEqual(coordinates('left'), []);
+
+const source = { layer: layer('portrait', { asset: unused }), data: 'shared-image' };
+const copies = clipboardLayers([source, source], { [unused]: 'different-image' });
+assert.equal(Object.keys(copies.assets).length, 1);
+assert.equal(copies.items[0].asset, copies.items[1].asset);
+assert.notEqual(copies.items[0].asset, unused);
+assert.equal(source.layer.asset, unused);
+assert.notEqual(copies.items[0], copies.items[1]);

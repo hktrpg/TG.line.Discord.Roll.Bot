@@ -1,6 +1,14 @@
 import { labelText } from './locale.mjs';
 export const $ = (id) => document.querySelector('#' + id);
 const glyphs = {
+    left: 'M3 3v18 M7 5h14v5H7z M7 14h9v5H7z',
+    centerX: 'M12 2v3m0 5v4m0 5v3 M3 5h18v5H3z M7 14h10v5H7z',
+    right: 'M21 3v18 M3 5h14v5H3z M8 14h9v5H8z',
+    top: 'M3 3h18 M5 7h5v14H5z M14 7h5v9h-5z',
+    centerY: 'M2 12h3m5 0h4m5 0h3 M5 3h5v18H5z M14 7h5v10h-5z',
+    bottom: 'M3 21h18 M5 3h5v14H5z M14 8h5v9h-5z',
+    spaceX: 'M2 6h4v12H2z M10 3h4v18h-4z M18 6h4v12h-4z',
+    spaceY: 'M6 2h12v4H6z M3 10h18v4H3z M6 18h12v4H6z',
     model: 'M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10',
     undo: 'M9 4L3 10l6 5 M4 10h10a6 6 0 0 1 0 12',
     redo: 'M15 4l6 6-6 5 M20 10H10a6 6 0 0 0 0 12',

@@ -143,10 +143,14 @@
                     <div id="layers" class="tab">
                         <div class="sectionhead">
                             <h3>圖層堆疊</h3>
-                            <button id="addLayer" class="icon" aria-label="新增圖層">
-                                <i data-i="plus"></i>
-                            </button>
+                            <div class="actions">
+                                <button id="multiPick" aria-pressed="false">多選</button>
+                                <button id="addLayer" class="icon" aria-label="新增圖層">
+                                    <i data-i="plus"></i>
+                                </button>
+                            </div>
                         </div>
+                        <small id="multiHint" class="groupHint" hidden>點選其他圖層以加入選取。</small>
                         <div id="layerList"></div>
                         <hr />
                         <div id="properties"></div>

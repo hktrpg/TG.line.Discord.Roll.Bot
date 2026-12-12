@@ -5,6 +5,9 @@ import { popup, closePopup } from './popup.mjs';
 import { createSelection } from './selection.mjs';
 import { createTransform } from './transform.mjs';
 import { blends } from './geometry.mjs';
+import { alignmentItems } from './layer-panel.mjs';
+import { positions, translated, reorderStack } from './layer-stack.mjs';
+import { W, H } from './scene.mjs';
 import { diceFlags, diceOnly } from './roll.mjs';
 
 export const blendNames = ['正常', '色彩增值', '濾色', '覆蓋', '柔光', '差值'];
@@ -28,17 +31,20 @@ export function initLayerTools(editor) {
         selection.close();
         transform.close();
     }
+    const multiple = () => editor.selection().indices.length > 1;
+    const locked = () => editor.selectedLayers().some((l) => l.locked);
+    const parts = () => editor.selectedLayers().map((layer) => ({ layer, data: editor.asset(layer.asset) }));
     async function copy(cut = false) {
         const layer = chosen();
-        if (!layer || (cut && layer.locked)) return;
+        if (!layer || (cut && locked())) return;
         if (selection.active) {
             if (!selection.hasArea || !layer.visible) return;
-            clipboard = await selection.pixels(cut ? 'cutClipboard' : 'clipboard', layer, editor.images());
+            clipboard = [await selection.pixels(cut ? 'cutClipboard' : 'clipboard', layer, editor.images())];
             preferLayer = true;
             toast(t(cut ? '已剪下選區' : '已複製選區'));
             return;
         }
-        clipboard = { layer: structuredClone(layer), data: editor.asset(layer.asset) };
+        clipboard = structuredClone(parts());
         preferLayer = true;
         if (cut) editor.remove();
         toast(t(cut ? '已剪下圖層' : '已複製圖層'));
@@ -46,11 +52,11 @@ export function initLayerTools(editor) {
     function duplicate() {
         const layer = chosen();
         if (!layer) return;
-        if (!selection.active) return editor.duplicate(layer);
+        if (!selection.active) return editor.paste(parts());
         if (selection.hasArea && layer.visible) return selection.pixels('copy', layer, editor.images());
     }
     function paste() {
-        if (clipboard) return editor.paste(structuredClone(clipboard.layer), clipboard.data);
+        if (clipboard) return editor.paste(clipboard);
     }
     async function pasteImage() {
         if (!navigator.clipboard?.read) throw new Error(t('請使用 Ctrl+V 貼上圖片。'));
@@ -117,22 +123,65 @@ export function initLayerTools(editor) {
                 i + 1 + ' · ' + layer.name,
                 () => editor.chooseLayer(i),
                 layer.locked ? t('已鎖定') : '',
-                layer === chosen(),
+                editor.selection().indices.includes(i),
             ];
         });
     }
+    const arrangeActions = [
+        ['移至最上層', 'front', 'Ctrl+Shift+]'],
+        ['向上移', 'up', 'Ctrl+]'],
+        ['向下移', 'down', 'Ctrl+['],
+        ['移至最下層', 'back', 'Ctrl+Shift+['],
+    ];
+    function arrangeItems() {
+        return arrangeActions.map(([label, action, hint]) => [
+            label,
+            reorderStack(layers(), editor.selection(), action) && (() => editor.reorder(action)),
+            hint,
+        ]);
+    }
+    function endMultiple() {
+        editor.endMultiple();
+        select(editor.selection().active);
+    }
+    function groupItems() {
+        const { indices } = editor.selection();
+        const group = editor.selectedLayers();
+        const blocked = locked();
+        const visible = group.some((l) => l.visible);
+        const contiguous = indices.at(-1) - indices[0] + 1 === indices.length;
+        const merge = !blocked && contiguous && group.every((l) => l.visible);
+        return [
+            ['剪下', !blocked && (() => copy(true)), 'Ctrl+X'],
+            ['複製', () => copy(), 'Ctrl+C'],
+            ['貼上', clipboard ? paste : pasteImage, 'Ctrl+V'],
+            ['複製圖層', duplicate, 'Ctrl+J'],
+            null,
+            ['對齊選取範圍', !blocked && alignmentItems(editor).map(({ label, action }) => [label, action])],
+            ['排列', !blocked && arrangeItems()],
+            ['合併所選圖層', merge && (() => editor.flatten(group.length))],
+            null,
+            [visible ? '隱藏' : '顯示', () => editor.editGroup({ visible: !visible })],
+            [blocked ? '解除鎖定' : '鎖定圖層', () => editor.editGroup({ locked: !blocked })],
+            ['刪除圖層', !blocked && editor.remove, 'Del'],
+            ['結束多選', endMultiple, 'Esc'],
+        ];
+    }
     function open(event, index, indices = []) {
         stop();
-        if (index != null && index >= 0 && index !== layers().indexOf(chosen())) {
+        if (index != null && index >= 0 && !editor.selection().indices.includes(index)) {
             select(index);
         }
         const l = chosen(),
-            i = layers().indexOf(l),
-            last = layers().length - 1;
+            i = layers().indexOf(l);
         const canCopy = l && (!selection.active || (l.visible && selection.hasArea));
         const items = [];
         if (indices.length > 1 || (selection.active && indices.length === 1 && indices[0] !== i))
             items.push(['此處圖層', layerItems(indices)], null);
+        if (multiple()) {
+            const title = t('已選圖層') + ' · ' + editor.selection().indices.length;
+            return popup(event, title, [...items, ...groupItems()]);
+        }
         if (l && !l.locked && ['dice', 'note', 'dialogue'].includes(l.kind))
             items.push(...styleOptions(l), null);
         if (l?.kind === 'dice') items.push(['只傳骰圖', () => editor.shareRoll(l)]);
@@ -176,14 +225,15 @@ export function initLayerTools(editor) {
                         ]),
                 ],
                 [
-                    '排列',
-                    !l.locked && [
-                        ['移至最上層', i < last && (() => editor.reorder(i, last))],
-                        ['向上移', i < last && (() => editor.reorder(i, i + 1))],
-                        ['向下移', i > 0 && (() => editor.reorder(i, i - 1))],
-                        ['移至最下層', i > 0 && (() => editor.reorder(i, 0))],
-                    ],
+                    '對齊畫布',
+                    l.visible &&
+                        !l.locked &&
+                        !selection.active &&
+                        alignmentItems(editor)
+                            .slice(0, 6)
+                            .map(({ label, action }) => [label, action]),
                 ],
+                ['排列', !l.locked && arrangeItems()],
                 ['重新命名', !l.locked && (() => editor.rename(l))],
                 [l.visible ? '隱藏' : '顯示', () => edit(l, { visible: !l.visible })],
                 ['鎖定圖層', () => edit(l, { locked: !l.locked }), '', !!l.locked],
@@ -201,6 +251,30 @@ export function initLayerTools(editor) {
     });
     document.querySelector('.pagehead').addEventListener('contextmenu', (event) => open(event));
     $('showDesk').addEventListener('contextmenu', stageMenu);
+    let nudge;
+    function finishNudge() {
+        if (!nudge) return;
+        editor.finishEdit(nudge);
+        nudge = null;
+        editor.props();
+    }
+    const arrows = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] };
+    function moveByKey(e, key) {
+        const group = editor.selection();
+        if (nudge?.selection !== group) {
+            finishNudge();
+            nudge = { selection: group, points: positions(editor.selectedLayers()), dx: 0, dy: 0 };
+        }
+        const [dx, dy] = arrows[key],
+            step = e.shiftKey ? 10 : 1;
+        nudge.dx += (dx * step * W) / stage.width;
+        nudge.dy += (dy * step * H) / stage.height;
+        editor.positionLayers(translated(nudge.points, nudge.dx, nudge.dy), nudge);
+    }
+    document.addEventListener('keyup', (e) => {
+        if (e.key.startsWith('Arrow')) finishNudge();
+    });
+    window.addEventListener('blur', finishNudge);
     const skip = (e) =>
         e.defaultPrevented ||
         e.isComposing ||
@@ -214,6 +288,13 @@ export function initLayerTools(editor) {
         run((e) => {
             if (skip(e)) return;
             const key = e.key.toLowerCase();
+            if (
+                key === 'escape' &&
+                (multiple() || (editor.picking() && !selection.active && !transform.active))
+            ) {
+                e.preventDefault();
+                return endMultiple();
+            }
             if (key === 'enter' && transform.active && !e.target.closest('#toolStrip button')) {
                 e.preventDefault();
                 done();
@@ -228,9 +309,20 @@ export function initLayerTools(editor) {
             }
             const l = chosen();
             if (e.target.closest('#toolStrip input')) return;
+            const editable = l && !locked() && !selection.active && !transform.active;
             if (!e.ctrlKey && !e.metaKey) {
-                if (key === 'delete' && l && !l.locked && !selection.active) editor.remove();
+                if (key === 'delete' && editable) editor.remove();
+                if (editable && !e.altKey && Object.hasOwn(arrows, key)) {
+                    e.preventDefault();
+                    moveByKey(e, key);
+                }
                 return;
+            }
+            if (editable && !e.altKey && ['BracketLeft', 'BracketRight'].includes(e.code)) {
+                e.preventDefault();
+                const up = e.code === 'BracketRight';
+                if (e.shiftKey) return editor.reorder(up ? 'front' : 'back');
+                return editor.reorder(up ? 'up' : 'down');
             }
             if (key === 'v' && preferLayer) {
                 e.preventDefault();
@@ -239,9 +331,10 @@ export function initLayerTools(editor) {
             if (!['x', 'c', 'j', 't', 'd'].includes(key)) return;
             e.preventDefault();
             closePopup();
-            if (key === 'd') return done();
+            if (key === 'd') return multiple() ? endMultiple() : done();
             if (!l) return;
             if (key === 'j') return duplicate();
+            if (key === 't' && multiple()) return;
             if (key === 't') return e.altKey && e.shiftKey ? transform.again() : transform.free();
             return copy(key === 'x');
         }),

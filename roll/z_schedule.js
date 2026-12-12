@@ -437,9 +437,20 @@ function differentPeformAt(botname) {
     }
 }
 function getAndRemoveRoleNameAndLink(input) {
-    let roleName = /^name=(.*)\n/mi.test(input) ? input.match(/^name=(.*)\n/mi)[1] : null;
-    let imageLink = /^link=(.*)\n/mi.test(input) ? input.match(/^link=(.*)\n/mi)[1] : null;
-    return { newText: input.replace(/^link=.*\n/mi, "").replace(/^name=.*\n/im, ""), roleName, imageLink };
+    const fields = { name: null, link: null };
+    const lines = input.split(/\r?\n/).filter(line => {
+        const match = /^(name|link)[ \t]*=(.*)$/i.exec(line);
+        if (!match) return true;
+        const key = match[1].toLowerCase();
+        if (fields[key] !== null) return true;
+        fields[key] = match[2].trim();
+        return false;
+    });
+    return {
+        newText: lines.join(input.includes('\r\n') ? '\r\n' : '\n'),
+        roleName: fields.name,
+        imageLink: fields.link
+    };
 }
 
 /**

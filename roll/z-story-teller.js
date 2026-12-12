@@ -1,8 +1,8 @@
 "use strict";
 const path = require('node:path');
 const fs = require('node:fs');
-const { convertLegacyStory, parseCalculations, applyCalculations } = require('../utils/story-legacy');
 const { SlashCommandBuilder } = require('discord.js');
+const { convertLegacyStory, parseCalculations, applyCalculations } = require('../utils/story-legacy');
 const { getT, resolveHelp, resolveGameName } = require('../modules/i18n/roll-i18n.js');
 
 // Optional persistence via Mongo (gracefully degrade if unavailable)
@@ -1052,7 +1052,10 @@ function attachChoicesOutput({ rply, story, run, botname, translate = getT() }) 
 async function gotoPage({ allowedChoices, run, targetPageId }) {
     // Only apply effects from the allowed choice, including same-page alternatives.
     const choice = findChoiceFromCurrentPage(allowedChoices, targetPageId);
-    if (choice?.calculations) applyCalculations(choice.calculations, run.variables);
+    if (choice?.calculations) {
+        run.variables ??= {};
+        applyCalculations(choice.calculations, run.variables);
+    }
     if (choice && choice.statChanges) {
         for (const [k, v] of Object.entries(choice.statChanges)) {
             if (typeof v === 'number') {

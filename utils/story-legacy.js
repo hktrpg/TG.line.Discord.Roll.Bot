@@ -41,7 +41,7 @@ function applyCalculations(input, variables) {
 }
 
 function convertLegacyStory(source) {
-    if (!/^#setting\s*$/im.test(source)) return { source };
+    if (!/^[\t ]*#setting\s*$/im.test(source)) return { source };
     const input = source.split(/\r?\n/).map(line => line.trim());
     const pages = new Set();
     const links = [];
@@ -54,7 +54,7 @@ function convertLegacyStory(source) {
     const idFor = id => id === '1' ? '0' : id === 'end' ? '1' : id;
     const variable = raw => {
         const key = keyFor(raw);
-        if (!key) throw new SyntaxError();
+        if (!key) throw new SyntaxError('Invalid story variable');
         if (!values.has(key)) values.set(key, 0);
         return key;
     };
@@ -65,7 +65,7 @@ function convertLegacyStory(source) {
             prompts.add(key);
             return '';
         });
-        if (/\{(?:show|ask|cal|goto|if|image|time|max)\b/i.test(result)) throw new SyntaxError();
+        if (/\{(?:show|ask|cal|goto|if|image|time|max)\b/i.test(result)) throw new SyntaxError('Unsupported story directive');
         return result.trim();
     }
 
@@ -115,7 +115,7 @@ function convertLegacyStory(source) {
             if (n > 26) return fail();
             seen.set(target, n + 1);
             // Suffixes distinguish choices with different effects but the same destination.
-            const action = idFor(target) + (n ? String.fromCharCode(96 + n) : '');
+            const action = idFor(target) + (n ? String.fromCodePoint(96 + n) : '');
             const fields = ['-> ' + m[1].trim(), action];
             if (m[2]) {
                 const condition = /^(\w+)\s*(==|!=|>=|<=|>|<)\s*(-?\d{1,9})$/.exec(m[2].trim());

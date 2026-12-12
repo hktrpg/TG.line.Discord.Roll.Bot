@@ -23,38 +23,20 @@ if (process.env.mongoURL) {
     // Mongoose's readyState cannot tell us whether Agenda's collection is ready.
     require('../db/connector.js');
 
-    let resolveReady;
-    let rejectReady;
-    const databaseReady = new Promise((resolve, reject) => {
-        resolveReady = resolve;
-        rejectReady = reject;
-    });
-    // Initialization can fail before a command awaits readiness. Handle that
-    // rejection immediately, without converting the original promise to success.
-    databaseReady.catch(() => {});
-
+    const { connectAgenda } = require('./agenda-mongo');
     agenda = new Agenda({
-        db: {
-            address: process.env.mongoURL,
-            collection: 'agendaAtHKTRPG',
-            options: {
-                maxPoolSize: 50,
-                minPoolSize: 5,
-                serverSelectionTimeoutMS: 30_000,
-                socketTimeoutMS: 45_000,
-                connectTimeoutMS: 30_000
-            }
-        },
         maxConcurrency: 1000,
         defaultConcurrency: 50,
         processEvery: '30 seconds',
         lockLifetime: 10 * 60 * 1000,
         defaultLockLifetime: 10 * 60 * 1000
-    }, error => {
-        // Agenda 4 throws asynchronous connection errors when this callback is
-        // omitted; an `error` event listener alone cannot intercept that path.
-        if (error) rejectReady(error);
-        else resolveReady();
+    });
+    const databaseReady = connectAgenda(agenda, process.env.mongoURL, {
+        maxPoolSize: 50,
+        minPoolSize: 5,
+        serverSelectionTimeoutMS: 30_000,
+        socketTimeoutMS: 45_000,
+        connectTimeoutMS: 30_000
     });
     // Agenda's default _ready only resolves on "ready" and never rejects. Keep
     // one rejectable boundary for startup, ensureAgendaReady(), and Agenda
@@ -156,7 +138,6 @@ if (process.env.mongoURL) {
     });
 
     agenda.on("error", (err) => {
-        rejectReady(err);
         console.error('[Schedule] Agenda error:', err?.code || err?.name || 'Error');
     });
 }

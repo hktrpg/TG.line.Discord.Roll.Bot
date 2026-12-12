@@ -1,6 +1,7 @@
 jest.mock('../modules/db/schema', () => ({
     bcdiceRegedit: { findOne: jest.fn(), findOneAndUpdate: jest.fn(), findOneAndDelete: jest.fn() }
 }));
+const { DynamicLoader } = require('bcdice');
 const { bcdiceRegedit } = require('../modules/db/schema');
 // Load the actual CommonJS wrapper, including its top-level environment guard.
 const filename = require.resolve('../roll/z_bcdice');
@@ -10,7 +11,6 @@ require('node:vm').compileFunction(require('node:fs').readFileSync(filename, 'ut
 const { rollDiceCommand } = loaded.exports;
 const run = (inputStr, userrole = 3, groupid = "g") => rollDiceCommand({ inputStr, mainMsg: inputStr.split(' '), groupid, channelid: 'c', botname: 'Discord', userrole });
 
-const { DynamicLoader } = require('bcdice');
 beforeEach(() => {
     jest.clearAllMocks();
     jest.spyOn(DynamicLoader.prototype, 'dynamicLoad').mockImplementation(async id => ({ HELP_MESSAGE: id, eval: () => ({ text: id }) }));

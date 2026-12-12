@@ -3135,6 +3135,11 @@
       "54": "Author"
     }
   },
+  "faker": {
+    "game_name": "【Fictional characters】.faker",
+    "fiction": "Fictional cards. Illustrative portraits.",
+    "help": ".faker 2 Japan male generates two names. Add card for fictional contact details and a portrait link. Pick 1–10 names and male or female. Default is one Japanese female name.\nChinese, US, German, Japan, French, Russian, Korean, English, Afrikaans, Czech, Arabic, Greek, India, Spanish, Hebrew, Italian, Ukrainian, Vietnamese"
+  },
   "wn": {
     "game_name": "【Witch Hunter】.wn xDn+-y",
     "help": "【🌙 Witch Night】\n╭────── 🎲 Standard roll ──────\n│ Format:\n│ 　• .wn [x]D[n]±[y]\n│\n│ Parameters:\n│ 　x: dice pool size\n│ 　n: sin threshold (success value)\n│ 　y: modifier\n│\n│ Resolution:\n│ 　• Roll xD6; ≥4 is success\n│ 　• Default success when sin > 3\n│\n├────── ⚔️ Net successes ──────\n│ Successes minus failures:\n│ 　• .wn [x]DD[n]±[y]\n│ 　• DD mode: successes − failures\n│ 　• Result may be negative\n│\n├────── ✨ House rule (@) ──────\n│ Format:\n│ 　• .wn [x]@D[n]±[y]\n│\n│ Resolution:\n│ 　• ≤ sin threshold counts as failure\n│ 　• Can combine with DD for net successes\n│\n├────── 📝 Examples ──────\n│ Standard:\n│ 　• .wn 3\n│ 　  Roll 3d6; success on ≥4\n│\n│ 　• .wn 5D4+3\n│ 　  Roll 5d6; success on ≥5; then +3\n│\n│ Net successes:\n│ 　• .wn 3DD6+2\n│ 　  Net successes, then +2\n│\n│ House rule:\n│ 　• .wn 3@3+3\n│ 　  ≤3 fails; then +3\n│\n│ 　• .wn 3@D3+2\n│ 　  Net after @ rule, then +2\n╰──────────────",

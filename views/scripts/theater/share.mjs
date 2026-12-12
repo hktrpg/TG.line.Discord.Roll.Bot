@@ -1,16 +1,30 @@
 import { labelText } from './locale.mjs';
 import { $, api, wait, download, toast } from './ui.mjs';
-import { blob, W, H } from './scene.mjs';
+import { blob, layer, W, H } from './scene.mjs';
 const prefix = 'theater/rooms';
 const store = 'hktrpg-theater-room-1';
 
 // Build from the public result alone. No stage layers, notes or scene metadata enter this image.
 export function rollFrame(dice) {
     if (dice?.kind !== 'dice' || dice.secret) return null;
+    const { text, style, display, showBackground, showTitle, showText } = dice;
     return {
         name: labelText('擲骰結果'),
         ratio: '16:9',
-        layers: [{ ...dice, x: W / 2, y: H / 2, scale: 200 }],
+        layers: [
+            layer('dice', {
+                text,
+                dice: dice.dice,
+                style,
+                display,
+                showBackground,
+                showTitle,
+                showText,
+                x: W / 2,
+                y: H / 2,
+                scale: 200,
+            }),
+        ],
         titleStyle: 'none',
         particle: 'none',
         tone: 'none',
@@ -20,6 +34,8 @@ export function rollFrame(dice) {
 
 export function initShare(getScene, renderStill, account) {
     const baseFrame = document.createElement('canvas');
+    // Both stills are read back for export. Use the same raster path before and after a canvas resize.
+    for (const canvas of [baseFrame, $('snapshot')]) canvas.getContext('2d', { willReadFrequently: true });
     let room,
         revision,
         captured,

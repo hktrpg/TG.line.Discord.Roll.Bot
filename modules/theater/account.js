@@ -52,6 +52,35 @@ async function cardTarget(db, accountId, key) {
     return targets.find((channel) => channel.key === key);
 }
 
+// Keep only the public result's face values and appearance. No commands, assets or project data.
+function rollSnapshot(roll) {
+    if (!roll || roll.secret || !Array.isArray(roll.dice) || roll.dice.length > 20) return null;
+    const { style, display, showBackground, showTitle, showText } = roll;
+    if (
+        !Number.isInteger(style) ||
+        style < 0 ||
+        style > 9 ||
+        !['physical', 'text'].includes(display) ||
+        ![showBackground, showTitle, showText].every((v) => typeof v === 'boolean')
+    )
+        return null;
+    const dice = [];
+    for (const face of roll.dice) {
+        const { sides, value } = face || {};
+        if (
+            !Number.isInteger(sides) ||
+            sides < 2 ||
+            sides > 100 ||
+            !Number.isInteger(value) ||
+            value < 1 ||
+            value > sides
+        )
+            return null;
+        dice.push({ sides, value });
+    }
+    return { dice, style, display, showBackground, showTitle, showText };
+}
+
 function mountAccount(api, { route, limit, check, getDb }) {
     const small = express.json({ limit: '12kb' });
     const history = () => getDb().collection('theaterHistory');
@@ -124,6 +153,11 @@ function mountAccount(api, { route, limit, check, getDb }) {
                 '無效紀錄。',
             );
             const entry = { kind, text, date: new Date() };
+            if (req.body.roll !== undefined) {
+                const roll = kind === 'roll' && rollSnapshot(req.body.roll);
+                check(roll, 400, '無效紀錄。');
+                entry.roll = roll;
+            }
             await history().updateOne(
                 { _id: req.account._id },
                 { $push: { entries: { $each: [entry], $slice: -50 } } },

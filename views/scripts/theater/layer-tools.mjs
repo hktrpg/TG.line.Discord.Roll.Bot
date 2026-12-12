@@ -1,6 +1,6 @@
 import { labelText as t } from './locale.mjs';
 import { $, run, toast } from './ui.mjs';
-import { titleOptions } from './title.mjs';
+import { titleMenu } from './title.mjs';
 import { popup, closePopup } from './popup.mjs';
 import { createSelection } from './selection.mjs';
 import { createTransform } from './transform.mjs';
@@ -94,7 +94,34 @@ export function initLayerTools(editor) {
         }
         return options;
     }
-    function open(event, index) {
+    function titleItems() {
+        return titleMenu(current(), edit, editor.rename, editor.titles);
+    }
+    function stageMenu(event) {
+        if (event.target !== stage) return open(event);
+        const { title, indices } = editor.layersAt(event);
+        if (title && !selection.active) {
+            stop();
+            const stack = layerItems(indices);
+            const actions = titleItems();
+            if (stack.length > 0) actions.push(null, ['此處圖層', stack]);
+            actions.push(['貼上', clipboard ? paste : pasteImage, 'Ctrl+V'], ['新增圖層', editor.addMenu]);
+            return popup(event, current().name, actions);
+        }
+        open(event, selection.active ? null : indices[0], indices);
+    }
+    function layerItems(indices) {
+        return indices.map((i) => {
+            const layer = layers()[i];
+            return [
+                i + 1 + ' · ' + layer.name,
+                () => editor.chooseLayer(i),
+                layer.locked ? t('已鎖定') : '',
+                layer === chosen(),
+            ];
+        });
+    }
+    function open(event, index, indices = []) {
         stop();
         if (index != null && index >= 0 && index !== layers().indexOf(chosen())) {
             select(index);
@@ -104,8 +131,11 @@ export function initLayerTools(editor) {
             last = layers().length - 1;
         const canCopy = l && (!selection.active || (l.visible && selection.hasArea));
         const items = [];
+        if (indices.length > 1 || (selection.active && indices.length === 1 && indices[0] !== i))
+            items.push(['此處圖層', layerItems(indices)], null);
         if (l && !l.locked && ['dice', 'note', 'dialogue'].includes(l.kind))
             items.push(...styleOptions(l), null);
+        if (l?.kind === 'dice') items.push(['只傳骰圖', () => editor.shareRoll(l)]);
         items.push(
             ['剪下', canCopy && !l.locked && (() => copy(true)), 'Ctrl+X'],
             ['複製', canCopy && (() => copy()), 'Ctrl+C'],
@@ -160,29 +190,17 @@ export function initLayerTools(editor) {
                 ['刪除圖層', !l.locked && editor.remove, 'Del'],
             );
         }
-        const titles = Object.entries(titleOptions).map(([key, [values, labels]]) => [
-            key === 'titleStyle' ? '樣式' : '位置',
-            values.map((value, n) => [
-                labels[n],
-                () => edit(current(), { [key]: value }),
-                '',
-                (current()[key] ?? values[0]) === value,
-            ]),
-        ]);
-        items.push(null, [
-            '場景名稱',
-            [['重新命名', () => editor.rename(current())], ...titles, ['文字顏色', editor.titles]],
-        ]);
+        items.push(null, ['場景名稱', titleItems()]);
         popup(event, l?.name || current().name, items);
     }
     document.querySelector('.desk').addEventListener('contextmenu', (e) => {
         if (e.target.closest('input, select, textarea')) return;
         const card = e.target.closest('.scene');
         if (card) editor.go([...$('timeline').children].indexOf(card));
-        open(e, e.target === stage && !selection.active ? editor.hit(e) : null);
+        stageMenu(e);
     });
     document.querySelector('.pagehead').addEventListener('contextmenu', (event) => open(event));
-    $('showDesk').addEventListener('contextmenu', (e) => open(e, selection.active ? null : editor.hit(e)));
+    $('showDesk').addEventListener('contextmenu', stageMenu);
     const skip = (e) =>
         e.defaultPrevented ||
         e.isComposing ||

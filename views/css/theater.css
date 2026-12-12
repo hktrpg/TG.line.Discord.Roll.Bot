@@ -503,6 +503,32 @@ input[type='range'] {
 .wide {
     width: 100%;
 }
+#titleSamples {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-top: 10px;
+    gap: 5px;
+}
+#titleSamples button {
+    background: linear-gradient(145deg, #453853, #191620);
+    display: block;
+    padding: 0 0 5px;
+    font-size: 11px;
+    font-weight: 500;
+    color: #ded9e8;
+}
+#titleSamples button:hover, #titleSamples [aria-pressed='true'] {
+    border-color: var(--violet);
+    color: white;
+}
+#titleSamples [aria-pressed='true'] {
+    box-shadow: inset 0 0 0 1px var(--violet);
+    background: #483760;
+}
+#titleSamples canvas {
+    width: 100%;
+    display: block;
+}
 #materials {
     display: grid;
     grid-template-columns: repeat(5, 1fr);
@@ -803,7 +829,13 @@ html {
     background: #684d94;
     outline: none;
 }
+.quickMenu button span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
 .quickMenu kbd {
+    flex-shrink: 0;
     color: #d1c9da;
     font: 11px/1.3 'IBM Plex Mono', monospace;
 }
@@ -883,6 +915,15 @@ html {
     border-bottom: 1px solid var(--border);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+}
+#recentActivity .recall {
+    padding: 4px 9px;
+    font-size: 12px;
+    flex-shrink: 0;
+}
+#result small {
+    color: var(--violet);
+    display: block;
 }
 #recentActivity small {
     color: var(--violet);

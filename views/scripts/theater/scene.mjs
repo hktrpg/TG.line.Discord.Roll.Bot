@@ -1,14 +1,6 @@
 import { labelText } from './locale.mjs';
-import {
-    dimensions,
-    formats,
-    drawDeformed,
-    geometry,
-    validStyle,
-    titleStyles,
-    titlePositions,
-} from './geometry.mjs';
-import { drawTitle } from './title.mjs';
+import { dimensions, formats, drawDeformed, geometry, validStyle } from './geometry.mjs';
+import { drawTitle, titleStyles, titlePositions } from './title.mjs';
 import { drawDie } from './dice.mjs';
 
 export const W = 1280,
@@ -443,7 +435,7 @@ export function particles(c, s, time, width = c.canvas.width, height = c.canvas.
 export function isSceneImage(l) {
     return !!l.asset && (l.kind !== 'raster' || l.sceneImage === true);
 }
-export function render(canvas, s, images, { time = 0, mini = false, spin = 0 } = {}) {
+export function render(canvas, s, images, { time = 0, mini = false, spin = 0, onTitle } = {}) {
     const [width, height] = dimensions(s);
     const scale = mini ? 0.225 : 1;
     const w = Math.round(width * scale),
@@ -461,7 +453,10 @@ export function render(canvas, s, images, { time = 0, mini = false, spin = 0 } =
         if (i === lastImage) effects(c, s, width, height);
         return box;
     });
-    if (!mini) drawTitle(c, s, width, height, font);
+    if (!mini) {
+        const rect = drawTitle(c, s, width, height, font);
+        onTitle?.(rect);
+    }
     particles(c, s, time, width, height);
     return boxes;
 }

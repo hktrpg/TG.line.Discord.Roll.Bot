@@ -141,7 +141,7 @@ assert.ok(!isSceneImage(layer('raster', { asset: id })));
 assert.ok(!isSceneImage(die));
 
 const { cornerScale } = await import('../../views/scripts/theater/transform.mjs');
-const { hkCommand, publicRoll } = await import('../../views/scripts/theater/roll.mjs');
+const { hkCommand, publicRoll, recallResult } = await import('../../views/scripts/theater/roll.mjs');
 const { rollFrame } = await import('../../views/scripts/theater/share.mjs');
 const center = { x: 40, y: 70 },
     anchor = { x: 60, y: 50 },
@@ -156,9 +156,45 @@ assert.deepEqual(hkCommand('dr'), { command: '', secret: true });
 assert.equal(publicRoll({ secret: true, text: 'private' }), null);
 assert.equal(rollFrame({ ...die, secret: true }), null);
 assert.equal(rollFrame(layer('note')), null);
-const publicDie = publicRoll({ text: '3', dice: die.dice }, { style: 1, display: 'physical' });
+const options = { style: 1, display: 'physical', showBackground: false, showTitle: false, showText: false };
+const publicDie = publicRoll({ text: '3', dice: die.dice }, options);
 const snapshot = rollFrame(publicDie);
 assert.equal(snapshot.layers.length, 1);
 assert.equal(snapshot.titleStyle, 'none');
 assert.deepEqual(snapshot.layers[0], { ...publicDie, x: 640, y: 360, scale: 200 });
 assert.equal(publicDie.scale, 100);
+const transformed = {
+    ...publicDie,
+    name: 'private layer label',
+    opacity: 0,
+    visible: false,
+    rotation: 90,
+    warp: 23,
+    x: 17,
+};
+assert.deepEqual(rollFrame(transformed), snapshot);
+const old = recallResult({ kind: 'roll', text: 'Old text' });
+assert.equal(old.display, 'text');
+assert.deepEqual(old.dice, []);
+assert.equal(old.text, 'Old text');
+assert.equal(recallResult({ kind: 'send', text: 'channel' }), null);
+assert.equal(recallResult({ kind: 'roll', secret: true }), null);
+assert.equal(recallResult({ kind: 'roll', roll: { secret: true } }), null);
+const recalled = recallResult({
+    kind: 'roll',
+    text: '3',
+    date: '2026-12-01',
+    roll: { dice: die.dice, ...options },
+});
+assert.deepEqual(recalled, { text: '3', date: '2026-12-01', dice: die.dice, ...options });
+
+const { titleStyles, titlePositions } = await import('../../views/scripts/theater/title.mjs');
+const titles = example();
+for (const titleStyle of titleStyles) {
+    for (const titlePosition of titlePositions) {
+        Object.assign(titles.scenes[0], { titleStyle, titlePosition });
+        assert.ok(valid(titles));
+    }
+}
+titles.scenes[0].titleStyle = 'unknown';
+assert.ok(!valid(titles));

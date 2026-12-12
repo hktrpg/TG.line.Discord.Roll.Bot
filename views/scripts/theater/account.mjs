@@ -1,21 +1,23 @@
 import { labelText as t } from './locale.mjs';
 import { valid } from './scene.mjs';
-import { $, api, node, toast } from './ui.mjs';
+import { $, api, button, node, toast } from './ui.mjs';
 
 const sessionKey = 'theater-card-session';
 const action = { roll: t('擲骰'), publish: t('發佈場景'), send: t('傳送此圖') };
 const date = (value) => new Date(value).toLocaleString();
 
-export function initAccount(getProject, replaceProject, resetRoll) {
+export function initAccount({ getProject, replaceProject, resetRoll, recallRoll }) {
     let token,
         profile,
         busy = false;
     const dialog = $('accountDialog');
+    const pendingHistory = new Set();
     const say = (text) => ($('accountStatus').textContent = text);
     function session(value) {
         if (token !== value) resetRoll();
         token = value;
         profile = null;
+        pendingHistory.clear();
         try {
             if (value) sessionStorage.setItem(sessionKey, value);
             else sessionStorage.removeItem(sessionKey);
@@ -61,15 +63,30 @@ export function initAccount(getProject, replaceProject, resetRoll) {
         $('recentActivity').replaceChildren(
             ...[...profile.history].reverse().map((entry) => {
                 const row = node('li');
-                row.append(
-                    node('small', date(entry.date) + ' · ' + action[entry.kind]),
-                    node('div', entry.text),
-                );
+                const summary = node('div', undefined, 'sectionhead');
+                summary.append(node('small', date(entry.date) + ' · ' + action[entry.kind]));
+                if (entry.kind === 'roll' && !entry.secret && !entry.roll?.secret) {
+                    summary.append(
+                        button(
+                            t('取回結果'),
+                            () => {
+                                dialog.close();
+                                recallRoll(entry);
+                            },
+                            'recall',
+                        ),
+                    );
+                }
+                row.append(summary, node('div', entry.text));
                 return row;
             }),
         );
     }
     async function refresh() {
+        // Opening Recent activity immediately after a roll must include its pending write.
+        const owner = token;
+        await Promise.all(pendingHistory);
+        if (!owner || owner !== token) throw new Error(t('請重新登入角色卡帳戶。'));
         profile = await request();
         render();
         return profile.targets;
@@ -160,13 +177,18 @@ export function initAccount(getProject, replaceProject, resetRoll) {
             return token;
         },
         targets: async () => (token ? refresh() : []),
-        record(kind, text, owner) {
+        record(kind, text, owner, roll) {
             if (!owner || owner !== token) return;
-            request('/history', {
+            const save = request('/history', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ kind, text: text.slice(0, 2000) }),
-            }).catch(() => toast(t('未能儲存使用紀錄。')));
+                body: JSON.stringify({ kind, text: text.slice(0, 2000), roll }),
+            })
+                .catch(() => {
+                    if (owner === token) toast(t('未能儲存使用紀錄。'));
+                })
+                .finally(() => pendingHistory.delete(save));
+            pendingHistory.add(save);
         },
     };
 }

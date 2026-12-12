@@ -17,7 +17,8 @@ export function popup(event, title, items) {
     const anchor = event.currentTarget.getBoundingClientRect();
     const x = event.clientX || anchor.left,
         y = event.clientY || anchor.bottom;
-    const panels = [];
+    const panels = [],
+        parents = [];
     let timer;
     function trim(depth) {
         clearTimeout(timer);
@@ -29,6 +30,7 @@ export function popup(event, title, items) {
         menu.setAttribute('role', 'menu');
         menu.setAttribute('aria-label', title);
         panels.push(menu);
+        parents[depth] = parent;
         if (!depth) menu.append(node('strong', title));
         else if (innerWidth < 480) {
             const back = node('button', '‹  ' + parent.firstChild.textContent);
@@ -55,6 +57,7 @@ export function popup(event, title, items) {
             if (live) toggles.push({ row, checked });
             else if (checked !== undefined) row.setAttribute('aria-checked', checked);
             if (sub) row.setAttribute('aria-haspopup', 'menu');
+            if (label.length > 20) row.title = t(label);
             row.append(node('span', t(label)), node('kbd', sub ? '›' : hint || ''));
             const expand = () => {
                 clearTimeout(timer);
@@ -104,16 +107,28 @@ export function popup(event, title, items) {
                 closePopup();
                 return;
             }
-            if (!['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft', 'Enter'].includes(e.key)) {
+            if (!['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft', 'Enter', ' '].includes(e.key)) {
                 closePopup();
                 return;
             }
             e.preventDefault();
-            const buttons = [...panels.at(-1).querySelectorAll('button:enabled')];
+            clearTimeout(timer);
+            const depth = panels.length - 1;
+            const buttons = [...panels[depth].querySelectorAll('button:enabled')];
             const i = buttons.indexOf(document.activeElement);
-            if (e.key === 'ArrowLeft' && panels.length > 1) trim(panels.length - 1);
-            else if (e.key === 'Enter' || e.key === 'ArrowRight') buttons[i]?.click();
-            else buttons[(i + (e.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length]?.focus();
+            if (e.key === 'ArrowLeft') {
+                if (depth > 0) {
+                    trim(depth);
+                    parents[depth].focus();
+                }
+            } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                const previous = e.key === 'ArrowUp';
+                if (i === -1) buttons.at(previous ? -1 : 0)?.focus();
+                else buttons[(i + (previous ? -1 : 1) + buttons.length) % buttons.length]?.focus();
+            } else if (i !== -1 && (e.key !== 'ArrowRight' || buttons[i].hasAttribute('aria-haspopup'))) {
+                buttons[i].click();
+                panels[depth + 1]?.querySelector('button:enabled')?.focus();
+            }
         },
         { capture: true, signal },
     );

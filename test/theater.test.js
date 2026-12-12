@@ -292,6 +292,36 @@ test('card sign-in, scoped history, bounded project slots and concurrent edits',
     expect(profile).not.toHaveProperty('password');
 }, 20_000);
 
+test('roll history keeps only public faces and appearance, alongside legacy text entries', async () => {
+    const { token } = await createCardUser('stage-history');
+    const roll = {
+        dice: [{ sides: 20, value: 17 }],
+        style: 3,
+        display: 'physical',
+        showBackground: false,
+        showTitle: false,
+        showText: false,
+    };
+    const entry = { kind: 'roll', text: '1D20 → 17', roll };
+    const record = (fields) => status(accountRequest('account/history', token, { ...entry, ...fields }));
+    expect(await record({ kind: 'publish' })).toBe(400);
+    for (const invalid of [
+        { secret: true },
+        { dice: Array.from({ length: 21 }, () => roll.dice[0]) },
+        { dice: [{ sides: 6, value: 7 }] },
+        { dice: [null] },
+        { style: 10 },
+        { showTitle: 1 },
+    ]) {
+        expect(await record({ roll: { ...roll, ...invalid } })).toBe(400);
+    }
+    expect(
+        await record({ roll: { ...roll, command: 'unused', dice: [{ ...roll.dice[0], extra: 'ignored' }] } }),
+    ).toBe(200);
+    const { history } = await json(read('account', token));
+    expect(history).toEqual([{ ...entry, date: expect.any(String) }]);
+});
+
 test('card delivery requires a matching registration and consent at enqueue and dispatch', async () => {
     const channel = {
         _id: new mongoose.Types.ObjectId(),

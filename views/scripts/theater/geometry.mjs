@@ -13,26 +13,6 @@ export const transformDefaults = {
     flipY: false,
 };
 export const blends = ['source-over', 'multiply', 'screen', 'overlay', 'soft-light', 'difference'];
-export const titleStyles = [
-    'glass',
-    'cinema',
-    'paper',
-    'neon',
-    'stamp',
-    'outline',
-    'plain',
-    'ribbon',
-    'none',
-];
-export const titlePositions = [
-    'top-left',
-    'top-center',
-    'top-right',
-    'bottom-left',
-    'bottom-center',
-    'bottom-right',
-];
-
 export function validStyle(layer) {
     const range = (key, max) =>
         layer[key] === undefined || (Number.isFinite(layer[key]) && Math.abs(layer[key]) <= max);

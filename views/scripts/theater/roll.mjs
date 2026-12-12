@@ -17,13 +17,30 @@ export function publicRoll(result, options) {
     return layer('dice', { text: result.text, dice: result.dice, ...options });
 }
 
+export function recallResult(entry) {
+    if (entry.kind !== 'roll' || entry.secret || entry.roll?.secret) return null;
+    // Older history entries have text only. Never guess or re-roll missing dice.
+    const {
+        dice = [],
+        style = 0,
+        display = 'text',
+        showBackground = true,
+        showTitle = true,
+        showText = true,
+    } = entry.roll ?? {};
+    return { text: entry.text, dice, style, display, showBackground, showTitle, showText, date: entry.date };
+}
+
 export function initRoll({ add, selected, scene, beforeChange, change, account, shareRoll }) {
     let result = null,
+        lastLayer,
+        editing = null,
+        revision = 0,
         style = 0,
         display = 'physical',
         anim = 0,
         busy = false;
-    const flags = {};
+    const flags = { showBackground: true, showTitle: true, showText: true };
     function sync() {
         $('display').value = display;
         for (const key of Object.keys(diceFlags)) $(key).checked = flags[key] !== false;
@@ -64,6 +81,11 @@ export function initRoll({ add, selected, scene, beforeChange, change, account, 
         $('shareRoll').hidden = $('insertRoll').hidden = !result || !!result.secret;
         if (!result) return;
         if (result.secret) $('result').append(node('strong', labelText('暗骰 · 僅 GM 可見')));
+        else if (!editing && result.date)
+            $('result').append(
+                node('small', labelText('已取回紀錄') + ' · ' + new Date(result.date).toLocaleString()),
+            );
+        else if (editing) $('result').append(node('small', labelText('舞台圖層') + ' · ' + editing.name));
         if (result.dice.length > 0 && display === 'physical') {
             const cv = node('canvas'),
                 d = 100,
@@ -125,7 +147,7 @@ export function initRoll({ add, selected, scene, beforeChange, change, account, 
         const l = selected();
         sync();
         const next = { style, display, ...flags };
-        if (l?.kind === 'dice' && !l.locked && Object.keys(next).some((key) => l[key] !== next[key])) {
+        if (editing && editing === l && !l.locked && Object.keys(next).some((key) => l[key] !== next[key])) {
             beforeChange();
             Object.assign(l, next);
             change();
@@ -173,8 +195,10 @@ export function initRoll({ add, selected, scene, beforeChange, change, account, 
             const user = account.token;
             busy = true;
             $('roll').disabled = true;
-            result = null;
-            preview();
+            reset();
+            // A fresh roll is an independent preview even if a dice layer is still selected.
+            lastLayer = selected();
+            const request = revision;
             const kind = $('engine').value,
                 command = $('command').value.trim();
             try {
@@ -214,9 +238,15 @@ export function initRoll({ add, selected, scene, beforeChange, change, account, 
                     )
                 )
                     data.dice = [];
-                if (origin !== scene() || user !== account.token) return;
+                if (request !== revision || origin !== scene() || user !== account.token) return;
                 result = { ...data, secret: secret || data.secret };
-                if (!result.secret) account.record('roll', result.text, user);
+                if (!result.secret)
+                    account.record('roll', result.text, user, {
+                        dice: result.dice,
+                        style,
+                        display,
+                        ...flags,
+                    });
                 preview(true);
             } finally {
                 busy = false;
@@ -237,19 +267,38 @@ export function initRoll({ add, selected, scene, beforeChange, change, account, 
         );
     }
     gallery();
-    return (reset = false) => {
-        if (reset) {
-            result = null;
-            preview();
-        }
+    function reset() {
+        revision++;
+        result = editing = null;
+        lastLayer = undefined;
+        preview();
+    }
+    function showResult(next, target = null) {
+        revision++;
+        editing = target;
+        lastLayer = selected();
+        result = next;
+        style = next.style;
+        display = next.display;
+        for (const key of Object.keys(diceFlags)) flags[key] = next[key] !== false;
+        sync();
+        gallery();
+        preview();
+    }
+    function syncLayer(force = false) {
         const l = selected();
-        if (l?.kind === 'dice') {
-            style = l.style;
-            display = l.display;
-            for (const key of Object.keys(diceFlags)) flags[key] = l[key] !== false;
-            sync();
-            gallery();
-            preview();
-        }
-    };
+        if (!force && !editing && lastLayer === l) return;
+        lastLayer = l;
+        if (l?.kind === 'dice') showResult(l, l);
+        else if (editing) reset();
+    }
+    function recall(entry) {
+        const previous = recallResult(entry);
+        if (previous) showResult(previous);
+    }
+    function clearSession() {
+        reset();
+        $('command').value = '';
+    }
+    return { reset, syncLayer, recall, clearSession };
 }

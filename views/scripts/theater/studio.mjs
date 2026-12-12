@@ -38,6 +38,8 @@ let project,
     selected = 0,
     drag,
     boxes = [],
+    titleRect,
+    pickedLayer,
     timer,
     playing = false,
     raf,
@@ -112,7 +114,7 @@ async function restoreEdit(redo) {
                 idx = state.idx;
                 selected = state.selected;
                 spinUntil = 0;
-                rollUI?.(true);
+                rollUI?.reset();
                 update();
                 changed();
             },
@@ -167,7 +169,13 @@ function changed() {
 }
 function paint(time = 0) {
     const t = reduced.matches ? 0 : Math.max(0, (spinUntil - performance.now()) / 650);
-    boxes = render(stage, current(), images, { time, spin: t * t * 6.28 });
+    boxes = render(stage, current(), images, {
+        time,
+        spin: t * t * 6.28,
+        onTitle: (rect) => {
+            titleRect = rect;
+        },
+    });
     $('stageFrame').style.setProperty('--aspect', stage.width / stage.height);
     tools?.refresh();
 }
@@ -320,17 +328,18 @@ function update() {
     timeline();
     stack();
     props();
-    rollUI?.();
+    rollUI?.syncLayer();
     refreshScript?.();
 }
 function goto(i, auto = false) {
     tools?.done();
+    pickedLayer = null;
     if (!auto) stop();
     idx = bound(i, project.scenes.length - 1);
     selected = layers().length - 1;
     drag = null;
     spinUntil = 0;
-    rollUI?.(true);
+    rollUI?.reset();
     update();
     const transition = current().transition;
     if (!reduced.matches && transition !== 'cut')
@@ -379,11 +388,12 @@ function show(auto) {
     if (auto && !playing) play();
 }
 function select(i) {
+    pickedLayer = null;
     if (selected !== i) tools?.changeLayer();
     selected = i;
     stack();
     props();
-    rollUI();
+    rollUI.syncLayer(true);
 }
 function reorder(from, to) {
     if (layers()[from]?.locked || from === bound(to, layers().length - 1)) return;
@@ -585,7 +595,10 @@ function props() {
     if (l.kind === 'dice') {
         dest.append(
             node('p', l.text),
-            button(labelText('調整骰子材質'), () => tab('dice')),
+            button(labelText('調整骰子材質'), () => {
+                rollUI.syncLayer(true);
+                tab('dice');
+            }),
         );
     }
     field(dest, labelText('混合模式'), 'blend', {
@@ -843,11 +856,19 @@ function point(e) {
     const r = stage.getBoundingClientRect();
     return [((e.clientX - r.left) * stage.width) / r.width, ((e.clientY - r.top) * stage.height) / r.height];
 }
-function hit(e) {
-    const [x, y] = point(e);
-    return boxes.findLastIndex((b) => b?.contains(x, y));
+function overTitle(x, y) {
+    const rect = titleRect;
+    return rect && x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h;
 }
-function canvasControls() {
+function layersAt(event) {
+    const [x, y] = point(event);
+    const indices = [];
+    for (let i = boxes.length - 1; i >= 0; i--) {
+        if (boxes[i]?.contains(x, y) && layers()[i].opacity > 0) indices.push(i);
+    }
+    return { title: overTitle(x, y), indices };
+}
+function canvasControls(shareRoll) {
     tools = initLayerTools({
         chosen,
         current,
@@ -863,7 +884,13 @@ function canvasControls() {
         rename,
         reorder,
         point,
-        hit,
+        layersAt,
+        shareRoll,
+        chooseLayer(index) {
+            if (!$('show').open) tab('layers');
+            select(index);
+            pickedLayer = chosen();
+        },
         paste,
         insertParts,
         flatten,
@@ -877,7 +904,7 @@ function canvasControls() {
         titles: () => {
             if ($('show').open) $('show').close();
             tab('effects');
-            $('titleStyle').focus();
+            $('titleColor').focus();
         },
         image: async (file) => {
             const origin = current();
@@ -896,8 +923,16 @@ function canvasControls() {
     });
     stage.addEventListener('pointerdown', (e) => {
         if (playing || !e.isPrimary || e.button !== 0 || tools.down(e)) return;
-        const i = hit(e);
-        if (i === -1) return;
+        const { title, indices } = layersAt(e);
+        // A deliberate stack pick gets the next drag, even under another layer.
+        const picked = pickedLayer === chosen() && indices.includes(selected);
+        pickedLayer = null;
+        if (title && !picked) {
+            if (!$('show').open) tab('effects');
+            return;
+        }
+        const i = picked ? selected : indices[0];
+        if (i === undefined) return;
         if (!$('show').open) tab('layers');
         select(i);
         const l = chosen();
@@ -1106,12 +1141,17 @@ async function studio() {
     $('next').addEventListener('click', () => goto(idx + 1));
     $('play').addEventListener('click', play);
     historyControls();
-    canvasControls();
-    const account = initAccount(
-        () => project,
+    const account = initAccount({
+        getProject: () => project,
         replaceProject,
-        () => rollUI?.(true),
-    );
+        resetRoll: () => rollUI?.clearSession(),
+        recallRoll(entry) {
+            stop();
+            tab('dice');
+            rollUI.recall(entry);
+            $('result').scrollIntoView({ block: 'nearest' });
+        },
+    });
     const { publishCue, shareRoll } = initShare(
         () => {
             stop();
@@ -1122,6 +1162,7 @@ async function studio() {
         (canvas, s) => render(canvas, s, images),
         account,
     );
+    canvasControls(shareRoll);
     refreshScript = initScript({ current, edits, changed, finishEdit, apply: showCue, publish: publishCue });
     initSceneLibrary(() => sceneFile(project, current()), insertSavedScene);
     rollUI = initRoll({

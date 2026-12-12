@@ -1259,7 +1259,8 @@ client.on('messageReactionAdd', async (reaction, user) => {
 	try {
 		if (isShuttingDown) return;
 		if (!checkMongodb.isDbOnline()) return;
-		if (reaction.me) return;
+		// reaction.me describes the bot's own reaction, not the actor of this event.
+		if (!user?.id || user.bot || user.id === client.user?.id) return;
 		const list = await schema.roleReact.findOne({ messageID: reaction.message.id, groupid: reaction.message.guildId })
 			.cache(30)
 			.catch(error => {
@@ -1315,7 +1316,7 @@ client.on('messageReactionRemove', async (reaction, user) => {
 	try {
 		if (isShuttingDown) return;
 		if (!checkMongodb.isDbOnline()) return;
-		if (reaction.me) return;
+		if (!user?.id || user.bot || user.id === client.user?.id) return;
 		const list = await schema.roleReact.findOne({ messageID: reaction.message.id, groupid: reaction.message.guildId }).catch(error => console.error('[Discord Bot] MongoDB error in messageReactionRemove:', error.name, error.reason))
 		if (!list || list.length === 0) return;
 		const detail = list.detail;

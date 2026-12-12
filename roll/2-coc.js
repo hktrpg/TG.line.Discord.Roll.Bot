@@ -33,7 +33,7 @@ const prefixs = function () {
 	]
 }
 const getHelpMessage = function (params = {}) {
-	return resolveHelp(params, 'coc.help');
+	return resolveHelp(params, 'coc.help') + '\n' + getT(params)('coc.card_code_help');
 }
 const initialize = function () {
 	return {};

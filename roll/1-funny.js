@@ -300,7 +300,7 @@ const prefixs = function () {
 
 
 const getHelpMessage = async function (params = {}) {
-	return resolveHelp(params, 'funny.help');
+	return resolveHelp(params, 'funny.help') + '\n' + getT(params)('funny.yt_usage');
 }
 
 function wrapZhOnlyContent(text, params = {}) {

@@ -15,6 +15,8 @@ class DBProtectionLayer extends EventEmitter {
         super();
         this.logContextGetter = null;
         this.isDegradedMode = false;
+        this.degradedTimer = null;
+        this.degradedSession = 0;
         this.memoryCache = new Map();
         this.cacheTTL = 5 * 60 * 1000; // 5分鐘 TTL
         this.memoryCacheMax = 5000; // cap size to limit memory in degraded mode
@@ -159,6 +161,7 @@ class DBProtectionLayer extends EventEmitter {
         if (this.isDegradedMode) return;
 
         this.isDegradedMode = true;
+        this.degradedSession++;
         console.warn('[DB-Protection] 🔴 ENTERING DEGRADED MODE - Using memory cache for database operations');
 
         this.emit('degraded-mode-entered', {
@@ -167,10 +170,16 @@ class DBProtectionLayer extends EventEmitter {
             consecutiveFailures: this.consecutiveFailures
         });
 
-        // 設置自動退出降級模式的定時器（5分鐘後檢查）
-        setTimeout(() => {
+        this.scheduleRecoveryCheck(5 * 60_000);
+    }
+
+    scheduleRecoveryCheck(delay) {
+        clearTimeout(this.degradedTimer);
+        this.degradedTimer = setTimeout(() => {
+            this.degradedTimer = null;
             this.attemptExitDegradedMode();
-        }, 5 * 60 * 1000);
+        }, delay);
+        this.degradedTimer.unref?.();
     }
 
     /**
@@ -179,12 +188,16 @@ class DBProtectionLayer extends EventEmitter {
     async exitDegradedMode() {
         if (!this.isDegradedMode) return;
 
+        const session = this.degradedSession;
         const isHealthy = await this.checkDBHealth();
+        if (!this.isDegradedMode || session !== this.degradedSession) return;
         if (!isHealthy) {
             console.warn('[DB-Protection] Cannot exit degraded mode - DB still unhealthy');
             return;
         }
 
+        clearTimeout(this.degradedTimer);
+        this.degradedTimer = null;
         this.isDegradedMode = false;
         this.consecutiveFailures = 0;
         console.log('[DB-Protection] 🟢 EXITING DEGRADED MODE - Database operations restored');
@@ -204,15 +217,11 @@ class DBProtectionLayer extends EventEmitter {
     async attemptExitDegradedMode() {
         if (!this.isDegradedMode) return;
 
-        const isHealthy = await this.checkDBHealth();
-        if (isHealthy) {
-            await this.exitDegradedMode();
-        } else {
+        const session = this.degradedSession;
+        await this.exitDegradedMode();
+        if (this.isDegradedMode && session === this.degradedSession) {
             console.warn(`[DB-Protection] Still in degraded mode - DB health check failed${this.buildContextSuffix()}`);
-            // 設置下一次檢查
-            setTimeout(() => {
-                this.attemptExitDegradedMode();
-            }, 2 * 60 * 1000); // 2分鐘後再檢查
+            this.scheduleRecoveryCheck(2 * 60_000);
         }
     }
 

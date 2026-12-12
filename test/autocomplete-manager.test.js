@@ -270,7 +270,7 @@ class AutocompleteManager {
             enablePrefetch: true,
             prefetchDelay: 1000
         };
-        setInterval(() => this.cleanupCache(), 60_000);
+        this.cleanupTimer = setInterval(() => this.cleanupCache(), 60_000);
     }
 
     attachToInput(input, config) {
@@ -460,6 +460,10 @@ describe('AutocompleteManager Tests', () => {
 
     beforeEach(() => {
         manager = new AutocompleteManager();
+    });
+
+    afterEach(() => {
+        clearInterval(manager.cleanupTimer);
     });
 
     describe('Constructor and Initialization', () => {

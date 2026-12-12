@@ -53,6 +53,7 @@ const dbProtectionLayer = require('../modules/db/protection-layer.js');
 describe('DBProtectionLayer', () => {
     beforeEach(() => {
         jest.clearAllMocks();
+        require('../modules/db/connector.js').mongoose.connection.readyState = 1;
         // Reset singleton state for testing
         dbProtectionLayer.isDegradedMode = false;
         dbProtectionLayer.memoryCache.clear();
@@ -62,6 +63,10 @@ describe('DBProtectionLayer', () => {
     });
 
     afterEach(() => {
+        clearTimeout(dbProtectionLayer.degradedTimer);
+        dbProtectionLayer.degradedTimer = null;
+        jest.restoreAllMocks();
+        jest.useRealTimers();
         dbProtectionLayer.removeAllListeners();
     });
 
@@ -112,6 +117,36 @@ describe('DBProtectionLayer', () => {
     });
 
     describe('Degraded Mode', () => {
+        test('only one retry remains while offline and recovery cancels it', async () => {
+            jest.useFakeTimers();
+            require('../modules/db/connector.js').mongoose.connection.readyState = 0;
+            dbProtectionLayer.enterDegradedMode();
+            dbProtectionLayer.enterDegradedMode();
+            expect(jest.getTimerCount()).toBe(1);
+            await jest.advanceTimersByTimeAsync(5 * 60_000);
+            expect(dbProtectionLayer.isDegradedMode).toBe(true);
+            expect(jest.getTimerCount()).toBe(1);
+            require('../modules/db/connector.js').mongoose.connection.readyState = 1;
+            await dbProtectionLayer.exitDegradedMode();
+            expect(jest.getTimerCount()).toBe(0);
+        });
+
+        test('a late health check cannot reschedule a previous outage', async () => {
+            jest.useFakeTimers();
+            let finish;
+            jest.spyOn(dbProtectionLayer, 'checkDBHealth')
+                .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+            dbProtectionLayer.enterDegradedMode();
+            const pending = dbProtectionLayer.attemptExitDegradedMode();
+            await dbProtectionLayer.exitDegradedMode();
+            dbProtectionLayer.enterDegradedMode();
+            const current = dbProtectionLayer.degradedTimer;
+            finish(false);
+            await pending;
+            expect(dbProtectionLayer.degradedTimer).toBe(current);
+            expect(jest.getTimerCount()).toBe(1);
+        });
+
         test('enterDegradedMode should emit event when entering degraded mode', () => {
             const originalMode = dbProtectionLayer.isDegradedMode;
             const emitSpy = jest.spyOn(dbProtectionLayer, 'emit');

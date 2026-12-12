@@ -280,6 +280,7 @@ function generateShareToken() {
 }
 
 module.exports = {
+    collectPlayerNames,
     convertDiscordMessages,
     buildSessionLogFromMessages,
     applyMods,

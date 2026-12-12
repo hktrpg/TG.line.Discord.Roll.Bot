@@ -16,7 +16,7 @@ const alignments = [
 
 export function alignmentItems(editor) {
     const items = editor.selectedLayers();
-    const available = items.every((l) => !l.locked && l.visible);
+    const available = items.every((l) => !l.locked && l.visible && l.kind !== 'audio');
     return alignments.map(([key, label], i) => ({
         label,
         key,
@@ -44,7 +44,7 @@ export function drawGroup(stage, selection, boxes) {
 }
 
 function thumbnail(layer, project) {
-    if (layer.asset && layer.kind !== 'model') {
+    if (layer.asset && !['model', 'video', 'audio'].includes(layer.kind)) {
         const img = node('img');
         img.src = src(project, layer.asset);
         img.alt = '';
@@ -91,7 +91,7 @@ export function initLayerPanel(editor) {
             row.addEventListener('contextmenu', (event) => editor.open(event, i));
             row.addEventListener('dragstart', (e) => {
                 dragging = l;
-                e.dataTransfer.setData('text/plain', 'layer');
+                e.dataTransfer.setData('application/x-theater-layer', 'layer');
             });
             row.addEventListener('dragover', (e) => {
                 if (dragging) e.preventDefault();

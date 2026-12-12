@@ -23,7 +23,7 @@ export function validStyle(layer) {
         range('perspective', 60) &&
         range('warp', 60) &&
         (layer.blend === undefined || blends.includes(layer.blend)) &&
-        ['flipY', 'locked', 'showBackground', 'showTitle', 'showText'].every(
+        ['flipY', 'locked', 'showBackground', 'showTitle', 'showText', 'avatar', 'fill', 'motion'].every(
             (key) => layer[key] === undefined || typeof layer[key] === 'boolean',
         )
     );
@@ -75,6 +75,9 @@ export function drawDeformed(c, l, w, h, spin, draw) {
         l.pitch,
         l.name,
         l.text,
+        l.size,
+        l.color,
+        l.speed,
         l.speaker,
         l.box,
         l.style,
@@ -87,7 +90,12 @@ export function drawDeformed(c, l, w, h, spin, draw) {
         l.kind === 'dice' ? spin : 0,
     ]);
     const cached = warped.get(l);
-    if (cached?.key === key) {
+    if (
+        cached?.key === key &&
+        l.kind !== 'video' &&
+        l.kind !== 'model' &&
+        !(l.kind === 'caption' && l.speed)
+    ) {
         c.drawImage(cached.image, -w / 2, -2 * h, w, 4 * h);
         return;
     }

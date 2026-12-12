@@ -1,4 +1,5 @@
 import {
+    AnimationMixer,
     Box3,
     DirectionalLight,
     Group,
@@ -114,7 +115,7 @@ export async function loadModel(data) {
             throw new Error(t('請將外部貼圖及資料嵌入 GLB 或 glTF。'));
         return url;
     });
-    let root;
+    let root, clip;
     try {
         if (mime === 'model/obj') {
             const source = new TextDecoder().decode(bytes);
@@ -128,6 +129,7 @@ export async function loadModel(data) {
                 '',
             );
             root = gltf.scene;
+            clip = gltf.animations[0];
         }
         let vertices = 0;
         root.traverse((o) => {
@@ -149,10 +151,30 @@ export async function loadModel(data) {
         canvas.width = size;
         canvas.height = size;
         const ctx = canvas.getContext('2d');
-        let lastYaw, lastPitch;
+        const mixer = clip ? new AnimationMixer(root) : null;
+        if (mixer) mixer.clipAction(clip).play();
+        const mouths = [];
+        root.traverse((obj) => {
+            for (const [name, index] of Object.entries(obj.morphTargetDictionary || {})) {
+                if (/^(aa|a|jawopen|mouthopen|fcl_mth_a|vrc\.v_aa)$/i.test(name))
+                    mouths.push({ obj, index, rest: obj.morphTargetInfluences[index] });
+            }
+        });
+        let lastYaw, lastPitch, lastTime, lastVoice;
         return {
-            draw(yaw, pitch) {
-                if (yaw !== lastYaw || pitch !== lastPitch) {
+            animated: !!mixer,
+            draw(yaw, pitch, time = 0, voice = 0) {
+                if (
+                    yaw !== lastYaw ||
+                    pitch !== lastPitch ||
+                    (mixer && lastTime !== time) ||
+                    (mouths.length > 0 && lastVoice !== voice)
+                ) {
+                    for (const { obj, index, rest } of mouths) obj.morphTargetInfluences[index] = rest;
+                    if (mixer) mixer.setTime(clip.duration ? time % clip.duration : 0);
+                    if (voice) for (const { obj, index } of mouths) obj.morphTargetInfluences[index] = voice;
+                    lastTime = time;
+                    lastVoice = voice;
                     const { renderer, scene, camera } = getViewport();
                     pose.rotation.set((pitch * Math.PI) / 180, (yaw * Math.PI) / 180, 0, 'XYZ');
                     scene.add(pose);
@@ -169,6 +191,8 @@ export async function loadModel(data) {
                 return canvas;
             },
             dispose() {
+                mixer?.stopAllAction();
+                mixer?.uncacheRoot(root);
                 disposeObject(root);
                 canvas.width = 1;
                 canvas.height = 1;
@@ -180,9 +204,12 @@ export async function loadModel(data) {
     }
 }
 export function readModelFile(file) {
-    const mime = { glb: 'model/gltf-binary', gltf: 'model/gltf+json', obj: 'model/obj' }[
-        file.name.split('.').pop()?.toLowerCase()
-    ];
+    const mime = {
+        vrm: 'model/gltf-binary',
+        glb: 'model/gltf-binary',
+        gltf: 'model/gltf+json',
+        obj: 'model/obj',
+    }[file.name.split('.').pop()?.toLowerCase()];
     if (!mime || file.size > 8 * 1024 ** 2) throw new Error(t('請選 8 MiB 內的 GLB、內嵌 glTF 或 OBJ。'));
     return new Promise((resolve, reject) => {
         const reader = new FileReader();

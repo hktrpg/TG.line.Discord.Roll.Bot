@@ -382,3 +382,16 @@ test('physical dice can also be rolled privately', async () => {
         secret: true,
     });
 });
+
+test('theater serves only the PDF renderer and its resources, with local media playback', async () => {
+    const page = await fetch(new URL('/theater', base));
+    expect(page.status).toBe(200);
+    expect(page.headers.get('content-security-policy')).toContain("media-src 'self' blob:");
+    for (const file of ['pdf.min.mjs', 'pdf.worker.min.mjs']) {
+        const response = await fetch(new URL('/theater-pdf/' + file, base), { method: 'HEAD' });
+        expect(response.status).toBe(200);
+        expect(response.headers.get('content-type')).toContain('javascript');
+    }
+    const metadata = await fetch(new URL('/theater-pdf/package.json', base));
+    expect(metadata.status).toBe(404);
+});

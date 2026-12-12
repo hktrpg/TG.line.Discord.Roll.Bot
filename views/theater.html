@@ -39,10 +39,27 @@
                     </h1>
                 </div>
                 <div class="actions">
+                    <button id="shortcuts" aria-label="快捷鍵">?</button>
+                    <button id="importMedia"><i data-i="import"></i>匯入素材</button>
+                    <button id="liveToggle" aria-expanded="false" aria-controls="liveBar"><i data-i="live"></i>直播輸出</button>
                     <button id="preview"><i data-i="play"></i>預覽演出</button
                     ><button class="primary" id="sharing"><i data-i="send"></i>發佈場景</button>
                 </div>
             </div>
+            <section class="panel" id="liveBar" aria-label="直播輸出" hidden>
+                <div class="actions">
+                    <strong class="eyebrow">PROGRAM</strong>
+                    <output id="liveState" role="status"></output>
+                    <button id="liveOpen"></button>
+                    <button id="liveTake" class="primary"></button>
+                    <button id="liveBlack">黑屏</button>
+                    <label class="tick"><input type="checkbox" id="liveGreen" />綠幕</label>
+                    <label class="tick"><input type="checkbox" id="liveTitle" checked />顯示場景名稱</label>
+                    <button id="voiceMic" aria-pressed="false">啟用聲控</button>
+                    <meter id="voiceLevel" aria-label="角色聲量" min="0" max="1" value="0"></meter>
+                </div>
+                <p>OBS 可擷取 PROGRAM 視窗。同步時，舞台編輯會即時顯示。選取立繪或模型並勾選「說話反應」，按住 V 或啟用咪高峰。聲控只在本機分析音量。</p>
+            </section>
             <div class="workspace">
                 <div class="desk">
                     <section class="panel stagepanel">
@@ -370,6 +387,28 @@
             <input type="file" accept=".json,application/json" id="sceneFile" hidden />
             <output role="status" id="libraryStatus"></output>
         </dialog>
+        <dialog id="pdfPicker">
+            <header>
+                <h2>PDF</h2>
+                <button class="icon bare" data-close aria-label="關閉"><i data-i="close"></i></button>
+            </header>
+            <div id="pdfPreview"></div>
+            <div class="actions">
+                <button id="pdfPrev" aria-label="上一頁">‹</button>
+                <input id="pdfPage" type="number" min="1" aria-label="頁碼" />
+                <span id="pdfTotal"></span>
+                <button id="pdfNext" aria-label="下一頁">›</button>
+                <button id="pdfAdd" class="primary">加入本頁</button>
+            </div>
+        </dialog>
+        <dialog id="keyGuide">
+            <header>
+                <h2>快捷鍵</h2>
+                <button class="icon bare" data-close aria-label="關閉"><i data-i="close"></i></button>
+            </header>
+            <p>可拖放或貼上圖片、文字、PDF、影片、音訊及 3D 模型。影音每檔最多 12 MiB，專案匯出及雲端儲存會包含完整影音。</p>
+            <dl id="keyList"></dl>
+        </dialog>
         <dialog id="show">
             <header>
                 <h2 id="previewTitle"></h2>
@@ -377,7 +416,9 @@
             </header>
             <div id="showDesk"></div>
         </dialog>
-        <input id="modelFile" type="file" accept=".glb,.gltf,.obj" hidden />
+        <input id="mediaFile" type="file" multiple hidden
+            accept=".png,.jpg,.jpeg,.webp,.gif,.bmp,.avif,.mp4,.webm,.ogv,.mp3,.wav,.m4a,.ogg,.opus,.weba,.oga,.pdf,.glb,.gltf,.vrm,.obj,.txt,.md,.srt,.vtt" />
+        <input id="modelFile" type="file" accept=".glb,.gltf,.obj,.vrm" hidden />
         <input id="upload" hidden type="file" accept="image/png,image/jpeg,image/webp" /><input
             id="importFile"
             hidden

@@ -33,6 +33,10 @@ import { initTitles } from './title.mjs';
 import { formats, blends } from './geometry.mjs';
 import { initRoll } from './roll.mjs';
 import { initShare } from './share.mjs';
+import { initImports, imageData, captionLayer } from './imports.mjs';
+import { initLive } from './live.mjs';
+import { isMedia, pauseMedia } from './media.mjs';
+import { mediaControls } from './media-controls.mjs';
 import { audience } from './player.mjs';
 
 localizePage(document.documentElement);
@@ -52,8 +56,12 @@ let project,
     playing = false,
     raf,
     lastPaint,
+    frameOptions = {},
     spinUntil = 0;
 let tools,
+    live,
+    imports,
+    propEvents,
     panel,
     refreshTitles,
     refreshScript,
@@ -117,7 +125,7 @@ async function restoreEdit(redo) {
     try {
         await edits.restore(
             redo,
-            (state) => loadImages(state.draft, images),
+            (state) => loadImages(state.draft, images, startAnim),
             (state, cache) => {
                 project = state.draft;
                 releaseModels(images, cache);
@@ -179,21 +187,37 @@ function changed() {
     const cv = $('timeline').children[idx]?.querySelector('canvas');
     if (cv) render(cv, current(), images, { mini: true });
 }
-function paint(time = 0) {
+function moving() {
+    return (
+        playing ||
+        live?.active() ||
+        layers().some(
+            (l) =>
+                l.visible &&
+                ((l.kind === 'video' && !images.get(l.asset).paused) ||
+                    (!reduced.matches &&
+                        ((l.kind === 'caption' && l.speed) ||
+                            (l.kind === 'model' && l.motion && images.get(l.asset).animated)))),
+        )
+    );
+}
+function paint(time = !reduced.matches && moving() ? performance.now() / 1000 : 0) {
     const t = reduced.matches ? 0 : Math.max(0, (spinUntil - performance.now()) / 650);
+    frameOptions = { time, spin: t * t * 6.28, voice: live?.voice.sample() || 0 };
     boxes = render(stage, current(), images, {
-        time,
-        spin: t * t * 6.28,
+        ...frameOptions,
         onTitle: (rect) => {
             titleRect = rect;
         },
     });
+    live?.frame(current(), images, frameOptions, stage);
+    if (moving()) startAnim();
     $('stageFrame').style.setProperty('--aspect', stage.width / stage.height);
     tools?.refresh();
     if (!playing && selected.indices.length > 1) drawGroup(stage, selected, boxes);
 }
 function animate(now) {
-    if (!playing && now >= spinUntil) {
+    if (!moving() && now >= spinUntil) {
         paint();
         raf = null;
         return;
@@ -319,6 +343,7 @@ function timeline() {
 }
 function update() {
     const s = current();
+    pauseMedia(images, s.layers);
     $('ratio').value = s.ratio || '16:9';
     refreshTitles?.();
     $('title').textContent = project.name;
@@ -471,6 +496,8 @@ function removeLayer() {
     changed();
 }
 function props() {
+    propEvents?.abort();
+    propEvents = new AbortController();
     const l = chosen(),
         dest = $('properties');
     dest.replaceChildren();
@@ -479,6 +506,7 @@ function props() {
         dest.append(node('p', labelText('新增圖層開始編輯。')));
         return;
     }
+    if (isMedia(l) && l.visible) mediaControls(dest, images.get(l.asset), propEvents.signal);
     if (l.locked) {
         dest.append(button(labelText('解除鎖定'), () => edit(l, { locked: false })));
         return;
@@ -510,7 +538,8 @@ function props() {
             el.type = 'range';
             el.min = config.min || 0;
             el.max = config.max;
-        } else el.maxLength = config.length;
+        } else if (config.color) el.type = 'color';
+        else el.maxLength = config.length;
         el.value = l[key] ?? config.defaultValue;
         el.addEventListener('input', () => {
             const previous = l[key],
@@ -527,6 +556,25 @@ function props() {
         label.append(el);
         parent.append(label);
     }
+    function checkField(key, text, initial = false) {
+        const el = node('input'),
+            label = node('label', labelText(text), 'tick');
+        el.type = 'checkbox';
+        el.checked = l[key] ?? initial;
+        el.addEventListener('change', () => edit(l, { [key]: el.checked }));
+        label.prepend(el);
+        dest.append(label);
+    }
+    if (l.kind === 'audio') return;
+    if (l.kind === 'caption') {
+        field(dest, labelText('字幕'), 'text', { lines: true, length: 2000 });
+        field(dest, labelText('文字顏色'), 'color', { color: true });
+        field(dest, labelText('字體大小'), 'size', { min: 18, max: 88, unit: 'px' });
+        field(dest, labelText('跑馬燈速度'), 'speed', { max: 240, unit: ' px/s' });
+        checkField('showBackground', '顯示背景', true);
+    }
+    if (l.kind === 'portrait' || l.kind === 'model') checkField('avatar', '說話反應');
+    if (l.kind === 'video') checkField('fill', '填滿畫布');
     if (text) {
         const options = node('div', undefined, 'checks');
         for (const [key, name] of [
@@ -558,10 +606,12 @@ function props() {
         });
     }
     if (l.kind === 'model') {
+        if (images.get(l.asset).animated) checkField('motion', '播放模型動畫');
         field(dest, labelText('水平旋轉'), 'yaw', { min: -180, max: 180, unit: '°' });
         field(dest, labelText('俯仰角度'), 'pitch', { min: -90, max: 90, unit: '°' });
     } else if (l.asset) {
-        if (l.kind !== 'raster') dest.append(button(labelText('更換圖片'), () => artMenu(l.kind, l)));
+        if (['background', 'portrait'].includes(l.kind))
+            dest.append(button(labelText('更換圖片'), () => artMenu(l.kind, l)));
         field(dest, labelText('濾鏡'), 'filter', {
             options: {
                 none: labelText('原色'),
@@ -637,36 +687,13 @@ function addMenu() {
             () => add(layer('note', { speaker: labelText('線索'), text: '', box: 'paper' })),
         ],
         [labelText('擲骰結果'), () => tab('dice')],
+        [labelText('字幕'), () => add(captionLayer(labelText('字幕')))],
+        [labelText('匯入素材'), imports.browse],
     ]);
 }
 let modelPicker;
 function modelMenu() {
-    const origin = current();
-    async function insert(file) {
-        const { readModelFile, loadModel } = await import('./model.mjs');
-        const data = await readModelFile(file),
-            id = 'model-' + crypto.randomUUID();
-        const model = layer('model', {
-            asset: id,
-            name: file.name.replace(/\.[^.]+$/, '').slice(0, 60),
-            yaw: 0,
-            pitch: 0,
-        });
-        if (!valid({ ...project, assets: { ...project.assets, [id]: data } }))
-            throw new Error(labelText('專案素材容量不足。'));
-        if (origin.layers.length >= 16) throw new Error(labelText('每幕最多 16 個圖層。'));
-        const image = await loadModel(data);
-        if (
-            loading ||
-            origin !== current() ||
-            origin.layers.length >= 16 ||
-            !valid({ ...project, assets: { ...project.assets, [id]: data } })
-        ) {
-            image.dispose();
-            throw new Error(labelText('場景已變更，請重試。'));
-        }
-        add(model, { data, image });
-    }
+    const insert = (file) => imports.insert({ files: [file] });
     menu(labelText('3D 模型'), [
         [
             labelText('匯入 GLB、glTF 或 OBJ'),
@@ -766,16 +793,7 @@ function artMenu(kind, replace) {
     ]);
 }
 async function readImage(file) {
-    if (!['image/webp', 'image/jpeg', 'image/png'].includes(file.type) || file.size > 8 * 1024 ** 2)
-        throw new Error(labelText('請選 8 MiB 內的 PNG、JPEG 或 WebP。'));
-    const bitmap = await createImageBitmap(file);
-    const cv = node('canvas');
-    const ratio = Math.min(1, 1440 / Math.max(bitmap.width, bitmap.height));
-    cv.width = Math.max(1, Math.round(bitmap.width * ratio));
-    cv.height = Math.max(1, Math.round(bitmap.height * ratio));
-    cv.getContext('2d').drawImage(bitmap, 0, 0, cv.width, cv.height);
-    bitmap.close();
-    const data = cv.toDataURL('image/webp', 0.85);
+    const data = await imageData(file);
     const image = new Image();
     image.src = data;
     await image.decode();
@@ -784,21 +802,21 @@ async function readImage(file) {
         throw new Error(labelText('圖片格式不支援或超過專案容量。'));
     return { id, data, image };
 }
-async function insertLayers(items, assets, { replace = 0, selectAll = false } = {}) {
+async function insertLayers(items, assets, { replace = 0, selectAll = false, onTop = false } = {}) {
     stop();
     const origin = current(),
         revision = authorVersion,
         original = selected;
     if (layers().length + items.length - replace > 16) throw new Error(labelText('每幕最多 16 個圖層。'));
     const list = [...layers()];
-    const position = (selected.indices.at(-1) ?? -1) + 1 - replace;
+    const position = onTop ? list.length : (selected.indices.at(-1) ?? -1) + 1 - replace;
     list.splice(position, replace, ...items);
     const scenes = [...project.scenes];
     scenes[idx] = { ...origin, layers: list };
     const used = new Set(scenes.flatMap((s) => s.layers.map((l) => l.asset)));
     const retained = Object.entries(project.assets).filter(([id]) => used.has(id));
     const draft = { ...project, scenes, assets: { ...Object.fromEntries(retained), ...assets } };
-    const cache = await loadImages(draft, images);
+    const cache = await loadImages(draft, images, startAnim);
     if (revision !== authorVersion || current() !== origin || selected !== original || loading) {
         releaseModels(cache, images);
         throw new Error(labelText('場景已變更，請重試。'));
@@ -820,9 +838,9 @@ async function insertLayers(items, assets, { replace = 0, selectAll = false } = 
     update();
     changed();
 }
-function paste(parts) {
+function paste(parts, { onTop = false } = {}) {
     const { items, assets } = clipboardLayers(parts, project.assets);
-    return insertLayers(items, assets, { selectAll: true });
+    return insertLayers(items, assets, { selectAll: true, onTop });
 }
 function insertParts(parts, replace = 0) {
     const assets = Object.fromEntries(parts.map(({ layer, data }) => [layer.asset, data]));
@@ -839,8 +857,18 @@ function flatten(count) {
     const ctx = cv.getContext('2d');
     const end = selected.indices.at(-1) + 1;
     const list = layers().slice(end - count, end);
-    if (list.length !== count || list.some((l) => l.locked || !l.visible)) return;
-    for (const l of list) paintLayer(ctx, l, images, 0, cv.width, cv.height);
+    if (list.length !== count || list.some((l) => l.locked || !l.visible || l.kind === 'audio')) return;
+    for (const l of list)
+        paintLayer(
+            ctx,
+            l,
+            images,
+            0,
+            cv.width,
+            cv.height,
+            frameOptions.time,
+            l.avatar ? frameOptions.voice : 0,
+        );
     const part = rasterPart(cv, chosen().name, list);
     if (!part) throw new Error(labelText('選區沒有可用像素。'));
     return insertParts([part], count);
@@ -906,21 +934,14 @@ function canvasControls(shareRoll) {
             tab('effects');
             $('titleColor').focus();
         },
-        image: async (file) => {
-            const origin = current();
-            const asset = await readImage(file);
-            if (origin !== current() || loading) throw new Error(labelText('場景已變更，請重試。'));
-            add(
-                layer('portrait', {
-                    asset: asset.id,
-                    name: file.name?.slice(0, 60) || labelText('貼上圖片'),
-                    x: 640,
-                    y: 360,
-                }),
-                asset,
-            );
-        },
+        live,
+        play,
+        blocked: () => loading || !!drag,
+        version: () => authorVersion,
+        addCaption: () => add(captionLayer(labelText('字幕'))),
     };
+    imports = initImports(editor);
+    editor.imports = imports;
     tools = initLayerTools(editor);
     panel = initLayerPanel({ ...editor, open: tools.open });
     stage.addEventListener('pointerdown', (e) => {
@@ -1006,7 +1027,7 @@ async function insertSavedScene(file) {
     const scenes = [...project.scenes];
     scenes.splice(idx + 1, 0, s);
     const next = { ...project, assets, scenes };
-    const cache = await loadImages(next, images);
+    const cache = await loadImages(next, images, startAnim);
     if (version !== authorVersion || current() !== origin || loading) {
         releaseModels(cache, images);
         throw new Error(labelText('場景已變更，請重試。'));
@@ -1023,11 +1044,12 @@ async function replaceProject(draft) {
     if (loading) return;
     loading = true;
     try {
-        const cache = await loadImages(draft);
+        const cache = await loadImages(draft, undefined, startAnim);
         if (!confirm(labelText('將取代目前草稿。已匯出需要保留的專案嗎？'))) {
             releaseModels(cache, images);
             return;
         }
+        live.blackout();
         edits.clear();
         project = draft;
         releaseModels(images, cache);
@@ -1081,7 +1103,7 @@ async function studio() {
     }
     project = stored || example();
     try {
-        images = await loadImages(project);
+        images = await loadImages(project, undefined, startAnim);
     } catch (error) {
         if (stored)
             $('studio').before(
@@ -1157,9 +1179,10 @@ async function studio() {
             paint();
             return structuredClone(current());
         },
-        (canvas, s) => render(canvas, s, images),
+        (canvas, s) => render(canvas, s, images, frameOptions),
         account,
     );
+    live = initLive({ wake: startAnim, images: () => images, stop });
     canvasControls(shareRoll);
     refreshScript = initScript({ current, edits, changed, finishEdit, apply: showCue, publish: publishCue });
     initSceneLibrary(() => sceneFile(project, current()), insertSavedScene);
@@ -1179,6 +1202,8 @@ async function studio() {
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) {
             stop();
+            pauseMedia(images);
+            live.voice.stop();
             if (dirty) save();
         }
     });

@@ -1,3 +1,4 @@
+import { isMedia, validMedia, loadMedia } from './media.mjs';
 import { labelText } from './locale.mjs';
 import { dimensions, formats, drawDeformed, geometry, validStyle } from './geometry.mjs';
 import { drawTitle, titleStyles, titlePositions } from './title.mjs';
@@ -7,6 +8,9 @@ export const W = 1280,
     H = 720,
     art = ['observatory', 'library', 'harbor', 'astronomer'];
 export const names = {
+    video: labelText('影片'),
+    audio: labelText('音訊'),
+    caption: labelText('字幕'),
     background: labelText('背景'),
     portrait: labelText('角色立繪'),
     raster: labelText('像素圖層'),
@@ -17,6 +21,9 @@ export const names = {
 };
 export function layer(kind, extra = {}) {
     const positions = {
+        video: [640, 360],
+        audio: [640, 360],
+        caption: [640, 620],
         background: [640, 360],
         portrait: [340, 440],
         raster: [640, 360],
@@ -88,6 +95,7 @@ export function valid(p) {
     if (
         entries.length > 40 ||
         entries.some(([id, url]) => {
+            if (id.startsWith('video-') || id.startsWith('audio-')) return !validMedia(id, url);
             if (/^model-[a-f0-9-]{36}$/.test(id))
                 return (
                     !str(url, 11_185_000) ||
@@ -136,6 +144,12 @@ export function valid(p) {
                     !['none', 'sepia', 'mono', 'blur', 'contrast', 'pixel'].includes(l.filter)
                 )
                     return false;
+                if (isMedia(l))
+                    return (
+                        typeof l.asset === 'string' &&
+                        l.asset.startsWith(l.kind + '-') &&
+                        Object.hasOwn(p.assets, l.asset)
+                    );
                 if (l.kind === 'model')
                     return (
                         typeof l.asset === 'string' &&
@@ -152,6 +166,14 @@ export function valid(p) {
                             Object.hasOwn(p.assets, l.asset))
                     );
                 if (l.asset != null) return false;
+                if (l.kind === 'caption')
+                    return (
+                        str(l.text, 2000) &&
+                        between(l.size, 18, 88) &&
+                        between(l.speed, 0, 240) &&
+                        typeof l.color === 'string' &&
+                        /^#[a-f0-9]{6}$/i.test(l.color)
+                    );
                 if (l.kind === 'dialogue' || l.kind === 'note')
                     return (
                         str(l.speaker, 40) && str(l.text, 180) && ['glass', 'paper', 'retro'].includes(l.box)
@@ -181,13 +203,17 @@ export function releaseModels(cache, keep) {
     for (const [id, item] of cache ?? []) if (item !== keep?.get(id)) item.dispose?.();
 }
 export const src = (p, id) => (art.includes(id) ? '/image/theater/' + id + '.webp' : p.assets[id]);
-export async function loadImages(project, reuse) {
+export async function loadImages(project, reuse, repaint) {
     if (!valid(project)) throw new Error(labelText('專案格式或容量不符。'));
     const images = new Map();
     try {
         for (const id of [...art, ...Object.keys(project.assets)]) {
             if (reuse?.has(id)) {
                 images.set(id, reuse.get(id));
+                continue;
+            }
+            if (id.startsWith('video-') || id.startsWith('audio-')) {
+                images.set(id, await loadMedia(project.assets[id], repaint));
                 continue;
             }
             if (id.startsWith('model-')) {
@@ -320,7 +346,41 @@ function drawRoll(c, l, w, h, spin) {
     writing(c, l.text, w - 44, h - top - 18 - rows * d, 28);
 }
 
+function caption(c, l, w, h, time) {
+    if (l.showBackground !== false) rounded(c, -w / 2, -h / 2, w, h, 10, '#100e1bdf');
+    c.beginPath();
+    c.rect(-w / 2 + 16, -h / 2, w - 32, h);
+    c.clip();
+    c.fillStyle = l.color;
+    c.font = 'bold ' + l.size + 'px ' + font;
+    c.textBaseline = 'middle';
+    c.shadowColor = '#000';
+    c.shadowBlur = 4;
+    if (l.speed) {
+        const text = l.text.replaceAll('\n', ' ');
+        const track = w + c.measureText(text).width;
+        c.fillText(text, w / 2 - 22 - ((time * l.speed + w - 44) % track), 0);
+    } else {
+        c.textAlign = 'center';
+        const rows = lines(c, l.text, w - 50);
+        const maxRows = Math.max(1, Math.floor((h - 12) / (l.size * 1.25)));
+        const count = Math.min(maxRows, rows.length);
+        for (let i = 0; i < count; i++)
+            c.fillText(
+                rows[i] + (i === count - 1 && rows.length > count ? '…' : ''),
+                0,
+                (i - (count - 1) / 2) * l.size * 1.25,
+                w - 44,
+            );
+    }
+}
 function bounds(l, img, width, height) {
+    if (l.kind === 'caption') return [width * 0.9, Math.ceil(l.size * 1.25 * (l.speed ? 1 : 2)) + 18];
+    if (l.kind === 'video') {
+        const fit = l.fill ? Math.max : Math.min;
+        const factor = fit(width / img.width, height / img.height);
+        return [img.width * factor, img.height * factor];
+    }
     if (l.kind === 'dialogue') return [width - 104, Math.min(210, Math.round(height * 0.197))];
     if (l.kind === 'note') return [Math.min(450, width - 80), 240];
     if (l.kind === 'dice') return [520, 280];
@@ -333,7 +393,7 @@ function bounds(l, img, width, height) {
 }
 const pixels = new WeakMap();
 function pixelated(im) {
-    if (!pixels.has(im)) {
+    if (!pixels.has(im) || im.tagName === 'VIDEO' || im.tagName === 'CANVAS') {
         const cv = document.createElement('canvas');
         cv.width = Math.max(1, Math.round(im.width / 9));
         cv.height = Math.max(1, Math.round(im.height / 9));
@@ -342,15 +402,20 @@ function pixelated(im) {
     }
     return pixels.get(im);
 }
-export function paintLayer(c, l, images, spin, width, height) {
-    if (!l.visible) return;
+export function paintLayer(c, l, images, spin, width, height, time = 0, voice = 0) {
+    if (!l.visible || l.kind === 'audio') return;
     const resource = images.get(l.asset);
-    const im = l.kind === 'model' ? resource.draw(l.yaw, l.pitch) : resource;
+    const im = l.kind === 'model' ? resource.draw(l.yaw, l.pitch, l.motion ? time : 0, voice) : resource;
     const [w, h] = bounds(l, im, width, height);
     const box = geometry(l, width, height, w, h);
     const { a, b, c: shear, d, e, f } = box.matrix;
     c.save();
     c.transform(a, b, shear, d, e, f);
+    if (voice) {
+        c.translate(0, -voice * h * 0.035);
+        c.shadowColor = '#c9acff';
+        c.shadowBlur = 24 * voice;
+    }
     c.globalAlpha = l.opacity / 100;
     c.globalCompositeOperation = l.blend || 'source-over';
     c.filter =
@@ -362,6 +427,7 @@ export function paintLayer(c, l, images, spin, width, height) {
             ctx.imageSmoothingEnabled = l.filter !== 'pixel';
             ctx.drawImage(l.filter === 'pixel' ? pixelated(im) : im, -w / 2, -h / 2, w, h);
         } else if (l.kind === 'dice') drawRoll(ctx, l, w, h, spin);
+        else if (l.kind === 'caption') caption(ctx, l, w, h, time);
         else dialogue(ctx, l, w, h);
     });
     c.restore();
@@ -433,9 +499,14 @@ export function particles(c, s, time, width = c.canvas.width, height = c.canvas.
 }
 // Cutouts from artwork stay below the scene colour treatment, like the original image.
 export function isSceneImage(l) {
-    return !!l.asset && (l.kind !== 'raster' || l.sceneImage === true);
+    return !!l.asset && l.kind !== 'audio' && (l.kind !== 'raster' || l.sceneImage === true);
 }
-export function render(canvas, s, images, { time = 0, mini = false, spin = 0, onTitle } = {}) {
+export function render(
+    canvas,
+    s,
+    images,
+    { time = 0, mini = false, spin = 0, onTitle, green = false, voice = 0 } = {},
+) {
     const [width, height] = dimensions(s);
     const scale = mini ? 0.225 : 1;
     const w = Math.round(width * scale),
@@ -444,12 +515,24 @@ export function render(canvas, s, images, { time = 0, mini = false, spin = 0, on
     if (canvas.height !== h) canvas.height = h;
     const c = canvas.getContext('2d');
     c.setTransform(w / width, 0, 0, h / height, 0, 0);
-    c.fillStyle = '#211b2b';
+    c.fillStyle = green ? '#00ff00' : '#211b2b';
     c.fillRect(0, 0, width, height);
     const lastImage = s.layers.findLastIndex((l) => l.visible && isSceneImage(l));
     if (lastImage === -1) effects(c, s, width, height);
     const boxes = s.layers.map((l, i) => {
-        const box = mini && !l.asset ? null : paintLayer(c, l, images, spin, width, height);
+        const box =
+            mini && !l.asset
+                ? null
+                : paintLayer(
+                      c,
+                      l,
+                      images,
+                      spin,
+                      width,
+                      height,
+                      time,
+                      l.avatar && ['model', 'portrait'].includes(l.kind) ? voice : 0,
+                  );
         if (i === lastImage) effects(c, s, width, height);
         return box;
     });

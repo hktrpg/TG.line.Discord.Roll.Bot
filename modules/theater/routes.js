@@ -117,11 +117,22 @@ function mountTheater(app, getDb = () => mongoose.connection.db) {
     ]) {
         app.get('/theater-vendor/' + file, (req, res) => res.sendFile(path.join(threeRoot, file)));
     }
+    const pdfRoot = path.dirname(require.resolve('pdfjs-dist/package.json'));
+    for (const file of ['pdf.min.mjs', 'pdf.worker.min.mjs']) {
+        app.get('/theater-pdf/' + file, (req, res) =>
+            res.type('application/javascript').sendFile(path.join(pdfRoot, 'build', file)),
+        );
+    }
+    for (const folder of ['cmaps', 'standard_fonts', 'wasm']) {
+        app.use('/theater-pdf/' + folder, express.static(path.join(pdfRoot, folder), { index: false }));
+    }
     // glTF buffers and embedded textures are decoded through local data/blob fetches.
     const theaterPolicy = require('helmet').contentSecurityPolicy({
         directives: {
             ...require('../config/csp'),
             connectSrc: ["'self'", 'data:', 'blob:'],
+            mediaSrc: ["'self'", 'blob:'],
+            fontSrc: ["'self'", 'blob:', 'data:'],
         },
     });
     app.get(['/theater', '/theater.html'], theaterPolicy, (req, res) =>

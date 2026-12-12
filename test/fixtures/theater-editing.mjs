@@ -270,3 +270,80 @@ assert.equal(copies.items[0].asset, copies.items[1].asset);
 assert.notEqual(copies.items[0].asset, unused);
 assert.equal(source.layer.asset, unused);
 assert.notEqual(copies.items[0], copies.items[1]);
+
+const { mediaCommands, pauseMedia, validMedia } = await import('../../views/scripts/theater/media.mjs');
+const { captionLayer, transferData, filePart } = await import('../../views/scripts/theater/imports.mjs');
+const videoId = 'video-00000000-0000-4000-8000-000000000001';
+const audioId = 'audio-00000000-0000-4000-8000-000000000001';
+const mediaProject = example();
+const mediaScene = mediaProject.scenes[0];
+mediaProject.assets[videoId] = 'data:video/webm;base64,AAAA';
+mediaProject.assets[audioId] = 'data:audio/mpeg;base64,AAAA';
+const caption = captionLayer('https://example.com/');
+const clip = layer('video', { asset: videoId, fill: true });
+const song = layer('audio', { asset: audioId });
+mediaScene.layers.push(clip, song, caption);
+assert.equal(isSceneImage(song), false);
+assert.ok(valid(mediaProject));
+assert.ok(valid(sceneFile(mediaProject, mediaScene)));
+assert.equal(validMedia(videoId, mediaProject.assets[audioId]), false);
+assert.equal(validMedia(audioId, 'https://example.com/track.mp3'), false);
+assert.equal(validMedia(videoId, 'data:video/html;base64,AAAA'), false);
+assert.equal(validMedia(audioId, 'data:audio/mpeg;base64,AAA:AAA'), false);
+clip.asset = audioId;
+assert.equal(valid(mediaProject), false);
+clip.asset = videoId;
+caption.speed = 241;
+assert.equal(valid(mediaProject), false);
+caption.speed = 90;
+caption.color = 'url(test)';
+assert.equal(valid(mediaProject), false);
+assert.throws(() => captionLayer('z'.repeat(2001)));
+assert.deepEqual(
+    transferData({ files: [], getData: (k) => (k === 'text/uri-list' ? 'https://example.com/' : '') }),
+    { text: 'https://example.com/' },
+);
+assert.equal(transferData({ files: [], getData: () => '' }), null);
+const file = new File(['local cue'], 'speech.txt', { type: 'text/plain' });
+assert.deepEqual(transferData({ files: [file], getData: () => 'also text' }), { files: [file] });
+const fileCaption = await filePart(file);
+assert.equal(fileCaption.layer.text, 'local cue');
+await assert.rejects(filePart(new File(['test'], 'unknown.xyz')));
+await assert.rejects(filePart({ name: 'big.mp4', size: 13 * 1024 ** 2 }));
+const fakePlayer = {
+    currentTime: 2,
+    duration: 4,
+    muted: true,
+    paused: true,
+    play() {
+        this.paused = false;
+    },
+    pause() {
+        this.paused = true;
+    },
+};
+const cmd = mediaCommands(fakePlayer);
+cmd.l();
+assert.equal(fakePlayer.currentTime, 4);
+cmd.j();
+assert.equal(fakePlayer.currentTime, 0);
+cmd.m();
+assert.equal(fakePlayer.muted, false);
+cmd.k();
+const resources = new Map([[videoId, fakePlayer]]);
+pauseMedia(resources, [clip]);
+assert.equal(fakePlayer.paused, false);
+pauseMedia(resources, [{ ...clip, visible: false }]);
+assert.equal(fakePlayer.paused, true);
+cmd.k();
+pauseMedia(resources);
+assert.equal(fakePlayer.paused, true);
+
+const { layerStyle } = await import('../../views/scripts/theater/layer-style.mjs');
+const dicePresentation = layerStyle(die);
+assert.equal('text' in dicePresentation.details, false);
+assert.equal('dice' in dicePresentation.details, false);
+assert.equal(dicePresentation.details.style, die.style);
+const subtitleStyle = layerStyle(captionLayer('preserve me'));
+assert.equal(subtitleStyle.details.size, 36);
+assert.equal('text' in subtitleStyle.details, false);

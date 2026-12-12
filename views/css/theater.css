@@ -990,3 +990,60 @@ html {
         font-size: 14px;
     }
 }
+
+/* Production controls and local source previews */
+.pagehead { flex-wrap: wrap; }
+.pagehead .actions { flex-shrink: 1; }
+#liveBar { padding: 14px 18px; margin-bottom: 18px; }
+#liveBar p, #liveState { font-size: 13px; color: var(--muted); }
+#liveBar p { margin-top: 10px; }
+#liveBar button, .mediaControls button { padding: 6px 10px; font-size: 14px; }
+#liveBar .tick { margin: 0; }
+#liveState::before {
+    content: '';
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: currentColor;
+    margin-right: 6px;
+}
+#liveToggle[data-mode='live'], #liveBar[data-mode='live'] #liveState, #liveBlack:hover {
+    color: #ff99ad;
+    border-color: #bd4963;
+}
+#liveBar[data-mode='hold'] #liveState { color: #ffce86; }
+#voiceMic[aria-pressed='true'], .mediaControls [aria-pressed='true'], #liveToggle[aria-expanded='true'] {
+    background: #493561;
+    border-color: #b893fa;
+}
+#voiceLevel { width: 64px; }
+.dropReady #surface { outline: 3px dashed var(--violet); outline-offset: 4px; }
+#pdfPicker { width: min(670px, 94vw); }
+#pdfPreview {
+    height: 54dvh;
+    display: grid;
+    place-items: center;
+    background: var(--inset);
+    border-radius: 8px;
+    margin-bottom: 16px;
+}
+#pdfPreview canvas { max-height: 54dvh; max-width: 100%; }
+#pdfPage { width: 76px; margin: 0; }
+#pdfAdd { margin-left: auto; }
+#keyList {
+    display: grid;
+    grid-template-columns: max-content auto;
+    gap: 7px 16px;
+    font-size: 14px;
+}
+#keyList dt { font-family: monospace; color: var(--violet); }
+#keyList dd { margin: 0; }
+#properties input[type='color'] { height: 36px; padding: 4px; }
+.mediaControls { gap: 6px; margin-bottom: 12px; }
+@media (max-width: 580px) {
+    .pagehead .actions { gap: 6px; }
+    .pagehead .actions button { padding: 7px 10px; font-size: 13px; gap: 4px; }
+    #pdfPicker { padding: 14px; }
+    #pdfPicker .actions { gap: 6px; }
+}

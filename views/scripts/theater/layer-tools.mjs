@@ -7,6 +7,10 @@ import { createTransform } from './transform.mjs';
 import { blends } from './geometry.mjs';
 import { alignmentItems } from './layer-panel.mjs';
 import { positions, translated, reorderStack } from './layer-stack.mjs';
+import { readClipboard, transferData } from './imports.mjs';
+import { isMedia, mediaMenu } from './media.mjs';
+import { styleClipboard } from './layer-style.mjs';
+import { initShortcuts, fitLayer } from './shortcuts.mjs';
 import { W, H } from './scene.mjs';
 import { diceFlags, diceOnly } from './roll.mjs';
 
@@ -15,6 +19,8 @@ export const blendNames = ['正常', '色彩增值', '濾色', '覆蓋', '柔光
 export function initLayerTools(editor) {
     const { chosen, layers, select, current, point, edit, stop } = editor;
     const stage = $('stage');
+    const styles = styleClipboard(editor);
+    const shortcut = initShortcuts(editor, styles);
     let clipboard,
         scene,
         dimensions,
@@ -58,13 +64,22 @@ export function initLayerTools(editor) {
     function paste() {
         if (clipboard) return editor.paste(clipboard);
     }
-    async function pasteImage() {
-        if (!navigator.clipboard?.read) throw new Error(t('請使用 Ctrl+V 貼上圖片。'));
-        for (const item of await navigator.clipboard.read()) {
-            const type = item.types.find((x) => ['image/png', 'image/jpeg', 'image/webp'].includes(x));
-            if (type) return editor.image(await item.getType(type));
-        }
-        throw new Error(t('剪貼簿沒有圖片。'));
+    async function pasteSystem() {
+        return editor.imports.insert(await readClipboard());
+    }
+    function sources() {
+        return [
+            '素材與直播',
+            [
+                ['匯入素材', editor.imports.browse, 'Ctrl+I'],
+                ['從系統貼上', pasteSystem, 'Ctrl+Shift+V'],
+                ['字幕', editor.addCaption],
+                null,
+                ...editor.live.items(),
+                null,
+                ['快捷鍵', () => $('keyGuide').showModal(), '?'],
+            ],
+        ];
     }
     function styleOptions(l) {
         const dice = l.kind === 'dice';
@@ -111,7 +126,11 @@ export function initLayerTools(editor) {
             const stack = layerItems(indices);
             const actions = titleItems();
             if (stack.length > 0) actions.push(null, ['此處圖層', stack]);
-            actions.push(['貼上', clipboard ? paste : pasteImage, 'Ctrl+V'], ['新增圖層', editor.addMenu]);
+            actions.push(
+                ['貼上', clipboard ? paste : pasteSystem, 'Ctrl+V'],
+                ['新增圖層', editor.addMenu],
+                sources(),
+            );
             return popup(event, current().name, actions);
         }
         open(event, selection.active ? null : indices[0], indices);
@@ -150,11 +169,13 @@ export function initLayerTools(editor) {
         const blocked = locked();
         const visible = group.some((l) => l.visible);
         const contiguous = indices.at(-1) - indices[0] + 1 === indices.length;
-        const merge = !blocked && contiguous && group.every((l) => l.visible);
+        const merge = !blocked && contiguous && group.every((l) => l.visible && l.kind !== 'audio');
         return [
             ['剪下', !blocked && (() => copy(true)), 'Ctrl+X'],
             ['複製', () => copy(), 'Ctrl+C'],
-            ['貼上', clipboard ? paste : pasteImage, 'Ctrl+V'],
+            ['貼上', clipboard ? paste : pasteSystem, 'Ctrl+V'],
+            sources(),
+            styles.menu(),
             ['複製圖層', duplicate, 'Ctrl+J'],
             null,
             ['對齊選取範圍', !blocked && alignmentItems(editor).map(({ label, action }) => [label, action])],
@@ -174,6 +195,7 @@ export function initLayerTools(editor) {
         }
         const l = chosen(),
             i = layers().indexOf(l);
+        const visual = l?.visible && l.kind !== 'audio' && !l.locked;
         const canCopy = l && (!selection.active || (l.visible && selection.hasArea));
         const items = [];
         if (indices.length > 1 || (selection.active && indices.length === 1 && indices[0] !== i))
@@ -182,20 +204,39 @@ export function initLayerTools(editor) {
             const title = t('已選圖層') + ' · ' + editor.selection().indices.length;
             return popup(event, title, [...items, ...groupItems()]);
         }
+        if (isMedia(l) && l.visible) items.push(['播放控制', mediaMenu(editor.images().get(l.asset))]);
+        if (l && !l.locked) {
+            if (['portrait', 'model'].includes(l.kind))
+                items.push(['說話反應', () => edit(l, { avatar: !l.avatar }), 'V', () => !!l.avatar]);
+            if (l.kind === 'video')
+                items.push(['填滿畫布', () => edit(l, { fill: !l.fill }), '', () => !!l.fill]);
+            if (l.kind === 'caption')
+                items.push(
+                    [
+                        '顯示背景',
+                        () => edit(l, { showBackground: l.showBackground === false }),
+                        '',
+                        () => l.showBackground !== false,
+                    ],
+                    ['跑馬燈', () => edit(l, { speed: l.speed ? 0 : 95 }), '', () => !!l.speed],
+                );
+        }
         if (l && !l.locked && ['dice', 'note', 'dialogue'].includes(l.kind))
             items.push(...styleOptions(l), null);
         if (l?.kind === 'dice') items.push(['只傳骰圖', () => editor.shareRoll(l)]);
         items.push(
             ['剪下', canCopy && !l.locked && (() => copy(true)), 'Ctrl+X'],
             ['複製', canCopy && (() => copy()), 'Ctrl+C'],
-            ['貼上', clipboard ? paste : pasteImage, 'Ctrl+V'],
-            ['貼上圖片', pasteImage],
+            ['貼上', clipboard ? paste : pasteSystem, 'Ctrl+V'],
+            sources(),
+            styles.menu(),
             ['新增圖層', editor.addMenu],
             [selection.hasArea ? '透過拷貝的圖層' : '複製圖層', canCopy && duplicate, 'Ctrl+J'],
-            ['選取範圍', selection.options(l, editor.images())],
+            ['選取範圍', l?.kind !== 'audio' && selection.options(l, editor.images())],
             null,
-            ['自由變形', l?.visible && !l.locked && transform.free, 'Ctrl+T'],
-            ['變形', l?.visible && !l.locked && transform.options()],
+            ['自由變形', visual && transform.free, 'Ctrl+T'],
+            ['變形', visual && transform.options()],
+            ['符合畫布', visual && (() => fitLayer(editor)), 'Ctrl+Alt+F'],
         );
         if (l) {
             const below = layers()[i - 1];
@@ -203,11 +244,11 @@ export function initLayerTools(editor) {
                 [
                     '像素與合併',
                     [
-                        ['轉為像素圖層', l.visible && !l.locked && (() => editor.flatten(1))],
+                        ['轉為像素圖層', visual && (() => editor.flatten(1))],
                         [
                             '向下合併',
-                            l.visible &&
-                                !l.locked &&
+                            visual &&
+                                below?.kind !== 'audio' &&
                                 below?.visible &&
                                 !below.locked &&
                                 (() => editor.flatten(2)),
@@ -216,7 +257,8 @@ export function initLayerTools(editor) {
                 ],
                 [
                     '混合模式',
-                    !l.locked &&
+                    l.kind !== 'audio' &&
+                        !l.locked &&
                         blends.map((value, n) => [
                             blendNames[n],
                             () => edit(l, { blend: value }),
@@ -226,15 +268,14 @@ export function initLayerTools(editor) {
                 ],
                 [
                     '對齊畫布',
-                    l.visible &&
-                        !l.locked &&
+                    visual &&
                         !selection.active &&
                         alignmentItems(editor)
                             .slice(0, 6)
                             .map(({ label, action }) => [label, action]),
                 ],
                 ['排列', !l.locked && arrangeItems()],
-                ['重新命名', !l.locked && (() => editor.rename(l))],
+                ['重新命名', !l.locked && (() => editor.rename(l)), 'F2'],
                 [l.visible ? '隱藏' : '顯示', () => edit(l, { visible: !l.visible })],
                 ['鎖定圖層', () => edit(l, { locked: !l.locked }), '', !!l.locked],
                 ['刪除圖層', !l.locked && editor.remove, 'Del'],
@@ -278,16 +319,24 @@ export function initLayerTools(editor) {
     const skip = (e) =>
         e.defaultPrevented ||
         e.isComposing ||
-        editor.busy() ||
+        editor.blocked() ||
         e.target.isContentEditable ||
-        e.target.closest('input:not(#toolStrip input[type=range]), textarea, select, dialog:not(#show)') ||
+        e.target.closest?.('input:not(#toolStrip input[type=range]), textarea, select, dialog:not(#show)') ||
         document.querySelector('dialog[open]:not(#show)') ||
         String(globalThis.getSelection());
     document.addEventListener(
         'keydown',
         run((e) => {
-            if (skip(e)) return;
             const key = e.key.toLowerCase();
+            if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyB' && !e.isComposing) {
+                e.preventDefault();
+                if (!e.repeat) editor.live.blackout();
+                return;
+            }
+            if (skip(e)) return;
+            const action = shortcut(e, chosen() && !locked() && !selection.active && !transform.active);
+            if (e.defaultPrevented) return action;
+            if (editor.busy()) return;
             if (
                 key === 'escape' &&
                 (multiple() || (editor.picking() && !selection.active && !transform.active))
@@ -324,7 +373,7 @@ export function initLayerTools(editor) {
                 if (e.shiftKey) return editor.reorder(up ? 'front' : 'back');
                 return editor.reorder(up ? 'up' : 'down');
             }
-            if (key === 'v' && preferLayer) {
+            if (key === 'v' && !e.shiftKey && preferLayer) {
                 e.preventDefault();
                 return paste();
             }
@@ -334,7 +383,7 @@ export function initLayerTools(editor) {
             if (key === 'd') return multiple() ? endMultiple() : done();
             if (!l) return;
             if (key === 'j') return duplicate();
-            if (key === 't' && multiple()) return;
+            if (key === 't' && (multiple() || l.kind === 'audio')) return;
             if (key === 't') return e.altKey && e.shiftKey ? transform.again() : transform.free();
             return copy(key === 'x');
         }),
@@ -343,10 +392,12 @@ export function initLayerTools(editor) {
         'paste',
         run((event) => {
             if (skip(event)) return;
-            const image = [...event.clipboardData.files].find((f) => f.type.startsWith('image/'));
-            if (!image && !clipboard) return;
+            const input = transferData(event.clipboardData);
+            if (!input && !clipboard) return;
             event.preventDefault();
-            return image ? editor.image(image) : paste();
+            closePopup();
+            useSystemClipboard();
+            return input ? editor.imports.insert(input) : paste();
         }),
     );
     return {

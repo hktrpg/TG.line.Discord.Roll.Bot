@@ -37,6 +37,7 @@ const {
 	truncateExportHistoryForDemo,
 } = require('../modules/roll-worker/artifacts');
 const { encryptExportPayload } = require('../modules/roll-worker/export-crypto');
+const { localReply, withReply } = require('../modules/roll-worker/export-replies');
 const { getPool } = require('../modules/db/pool');
 const htmlPool = getPool('html');
 const schema = require('../modules/db/schema.js');
@@ -278,15 +279,7 @@ const rollDiceCommand = async function ({
                 let temp;
                 let content = await replaceMentions(element.content, members);
 
-                // Handle replied-to message
-                if (element.referenced_message) {
-                    const repliedTo = element.referenced_message;
-                    const repliedToContent = await replaceMentions(repliedTo.content, members);
-                    content = translate('export.reply_quote', {
-                        username: repliedTo.author.username,
-                        preview: repliedToContent.split('\n')[0]
-                    }) + content;
-                }
+                const reply = await localReply(element, messages, text => replaceMentions(text, members));
 
                 const processedEmbeds = await Promise.all(
                     (element.embeds && element.embeds.length > 0) ? element.embeds.map(async embed => {
@@ -301,6 +294,7 @@ const rollDiceCommand = async function ({
                     temp = {
                         timestamp: element.createdTimestamp,
                         contact: content,
+                        reply_to: reply,
                         userName: element.author.username,
                         isbot: element.author.bot,
                         attachments: (element.attachments && element.attachments.size > 0) ? element.attachments.map(attachment => attachment.proxyURL) : [],
@@ -689,7 +683,7 @@ const rollDiceCommand = async function ({
                 }
             }
             totalSize = M.totalSize;
-            M = M.sum_messages;
+            M = M.sum_messages.map(row => withReply(row, translate));
             M.sort(function (b, a) {
                 return a.timestamp - b.timestamp;
             });

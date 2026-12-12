@@ -55,6 +55,39 @@ const rollDiceCommand = async function ({
         channelid: channelid,
         //    trpgId: String
     }
+    // Namespaced keys cannot collide with Discord channel snowflakes.
+    const guildFilter = botname === 'Discord' && groupid
+        ? { botname, channelid: 'guild:' + groupid } : null;
+    async function selectedSystem() {
+        const local = await schema.bcdiceRegedit.findOne(filter);
+        if (local || !guildFilter) return local;
+        return schema.bcdiceRegedit.findOne(guildFilter);
+    }
+    if (/^\.bc$/i.test(mainMsg[0]) && /^server$/i.test(mainMsg[1])) {
+        if (!guildFilter) {
+            rply.text = translate('common.errors.discord_only');
+            return rply;
+        }
+        rply.text = checkTools.permissionErrMsg({ locale, flag: checkTools.flag.ChkGuild, gid: groupid, role: userrole });
+        if (rply.text) return rply;
+        const id = mainMsg[2];
+        if (!id) {
+            rply.text = translate('bcdice.enter_id');
+        } else if (/^delete$/i.test(id)) {
+            const removed = await schema.bcdiceRegedit.findOneAndDelete(guildFilter);
+            rply.text = translate(removed ? 'bcdice.deleted' : 'bcdice.delete_failed');
+        } else {
+            const help = await callHelp(id);
+            if (!help) {
+                rply.text = translate('bcdice.invalid_id');
+                return rply;
+            }
+            const doc = await schema.bcdiceRegedit.findOneAndUpdate(guildFilter, { trpgId: id },
+                { upsert: true, returnDocument: 'after' });
+            rply.text = doc ? translate('bcdice.updated', { id, help }) : translate('bcdice.register_failed');
+        }
+        return rply;
+    }
     switch (true) {
         case /^help$/i.test(mainMsg[1]) || !mainMsg[1]: {
             rply.text = await getHelpMessage({ locale, t });
@@ -79,7 +112,7 @@ const rollDiceCommand = async function ({
         }
 
         case /^dicehelp$/i.test(mainMsg[1]): {
-            let doc = await schema.bcdiceRegedit.findOne(filter).catch(error => console.error(error))
+            const doc = await selectedSystem();
             if (doc && doc.trpgId) {
                 rply.text = await callHelp(doc.trpgId) || '';
                 return rply;
@@ -129,7 +162,7 @@ const rollDiceCommand = async function ({
             return rply;
         }
         case /^\S/.test(mainMsg[1] || ''): {
-            let doc = await schema.bcdiceRegedit.findOne(filter).catch(error => console.error(error))
+            const doc = await selectedSystem();
             if (doc && doc.trpgId) {
                 rply.text = await calldice(doc.trpgId, inputStr.replace(/^\S+/, ''), translate)
                 return rply;

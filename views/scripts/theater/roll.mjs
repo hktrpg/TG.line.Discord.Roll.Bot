@@ -6,7 +6,18 @@ import { $, api, button, node, run, reduced, download } from './ui.mjs';
 export const diceFlags = { showBackground: '顯示背景', showTitle: '顯示標題', showText: '顯示結果文字' };
 export const diceOnly = { display: 'physical', showBackground: false, showTitle: false, showText: false };
 
-export function initRoll({ add, selected, scene, beforeChange, change, account }) {
+export function hkCommand(input) {
+    const command = input.trim();
+    const prefix = /^d{1,3}r(?:\s+|$)/i.exec(command);
+    return { command: prefix ? command.slice(prefix[0].length) : command, secret: !!prefix };
+}
+
+export function publicRoll(result, options) {
+    if (!result || result.secret) return null;
+    return layer('dice', { text: result.text, dice: result.dice, ...options });
+}
+
+export function initRoll({ add, selected, scene, beforeChange, change, account, shareRoll }) {
     let result = null,
         style = 0,
         display = 'physical',
@@ -50,7 +61,7 @@ export function initRoll({ add, selected, scene, beforeChange, change, account }
     function preview(animate = false) {
         cancelAnimationFrame(anim);
         $('result').replaceChildren();
-        $('insertRoll').hidden = !result || result.secret;
+        $('shareRoll').hidden = $('insertRoll').hidden = !result || !!result.secret;
         if (!result) return;
         if (result.secret) $('result').append(node('strong', labelText('暗骰 · 僅 GM 可見')));
         if (result.dice.length > 0 && display === 'physical') {
@@ -169,11 +180,12 @@ export function initRoll({ add, selected, scene, beforeChange, change, account }
             try {
                 let data;
                 if (kind === 'hk') {
-                    if (!command) throw new Error(labelText('請輸入 HKTRPG 擲骰指令。'));
-                    data = await api('local?msg=' + encodeURIComponent(command));
+                    const hk = hkCommand(command);
+                    if (!hk.command) throw new Error(labelText('請輸入 HKTRPG 擲骰指令。'));
+                    data = await api('local?msg=' + encodeURIComponent(hk.command));
                     if (data.deferred) throw new Error(labelText('HKTRPG 正在排隊，尚未取得結果。'));
                     if (!data.message) throw new Error(labelText('HKTRPG 未回傳結果，請檢查擲骰指令。'));
-                    data = { text: data.message, dice: [], secret: /^(?:dr|ddr|dddr)\b/i.test(command) };
+                    data = { text: data.message, dice: [], secret: hk.secret };
                 } else {
                     data = await api('theater/roll', {
                         method: 'POST',
@@ -202,7 +214,7 @@ export function initRoll({ add, selected, scene, beforeChange, change, account }
                     )
                 )
                     data.dice = [];
-                if (origin !== scene()) return;
+                if (origin !== scene() || user !== account.token) return;
                 result = { ...data, secret: secret || data.secret };
                 if (!result.secret) account.record('roll', result.text, user);
                 preview(true);
@@ -212,13 +224,18 @@ export function initRoll({ add, selected, scene, beforeChange, change, account }
             }
         }),
     );
-    $('insertRoll').addEventListener(
-        'click',
-        run(() => {
-            if (!result || result.secret) return;
-            add(layer('dice', { text: result.text, dice: result.dice, style, display, ...flags }));
-        }),
-    );
+    for (const [id, action] of [
+        ['insertRoll', add],
+        ['shareRoll', shareRoll],
+    ]) {
+        $(id).addEventListener(
+            'click',
+            run(() => {
+                const dice = publicRoll(result, { style, display, ...flags });
+                if (dice) return action(dice);
+            }),
+        );
+    }
     gallery();
     return (reset = false) => {
         if (reset) {

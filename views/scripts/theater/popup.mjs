@@ -36,6 +36,10 @@ export function popup(event, title, items) {
             back.addEventListener('click', () => trim(depth));
             menu.append(back, node('hr'));
         }
+        const toggles = [];
+        function refreshChecks() {
+            for (const { row, checked } of toggles) row.setAttribute('aria-checked', checked());
+        }
         for (const item of entries) {
             if (!item) {
                 menu.append(node('hr'));
@@ -47,7 +51,9 @@ export function popup(event, title, items) {
             row.type = 'button';
             row.disabled = !action;
             row.setAttribute('role', checked === undefined ? 'menuitem' : 'menuitemcheckbox');
-            if (checked !== undefined) row.setAttribute('aria-checked', checked);
+            const live = typeof checked === 'function';
+            if (live) toggles.push({ row, checked });
+            else if (checked !== undefined) row.setAttribute('aria-checked', checked);
             if (sub) row.setAttribute('aria-haspopup', 'menu');
             row.append(node('span', t(label)), node('kbd', sub ? '›' : hint || ''));
             const expand = () => {
@@ -63,12 +69,14 @@ export function popup(event, title, items) {
                 sub
                     ? expand
                     : run(async () => {
-                          closePopup();
+                          if (!live) closePopup();
                           await action();
+                          if (live) refreshChecks();
                       }),
             );
             menu.append(row);
         }
+        refreshChecks();
         menu.addEventListener('contextmenu', (e) => e.preventDefault());
         menu.addEventListener('scroll', () => trim(depth + 1));
         host.append(menu);

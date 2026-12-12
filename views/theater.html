@@ -218,7 +218,10 @@
                             <button class="primary wide" id="roll"><i data-i="dice"></i>擲骰</button>
                         </form>
                         <div id="result" aria-live="polite"></div>
-                        <button id="insertRoll" class="wide" hidden>加入舞台</button>
+                        <div class="actions">
+                            <button id="insertRoll" hidden>加入舞台</button>
+                            <button id="shareRoll" hidden>只傳骰圖</button>
+                        </div>
                         <label
                             >呈現方式<select id="display">
                                 <option value="physical">實體骰</option>
@@ -306,12 +309,14 @@
         </dialog>
         <dialog id="share">
             <header>
-                <h2>發佈場景</h2>
+                <h2 id="shareTitle">發佈場景</h2>
                 <button class="icon bare" data-close aria-label="關閉"><i data-i="close"></i></button>
             </header>
             <canvas id="snapshot" width="1280" height="720"></canvas>
-            <h3>玩家劇場</h3>
-            <p>持連結者可觀看最近 12 幕，劇場開放 6 小時。</p>
+            <div id="playerInfo">
+                <h3>玩家劇場</h3>
+                <p>持連結者可觀看最近 12 幕，劇場開放 6 小時。</p>
+            </div>
             <div class="actions">
                 <button id="publish" class="primary">發佈此幕</button
                 ><button id="png"><i data-i="download"></i>下載 PNG</button>
@@ -362,7 +367,7 @@
         </dialog>
         <dialog id="show">
             <header>
-                <h2 id="showTitle"></h2>
+                <h2 id="previewTitle"></h2>
                 <button class="icon bare" data-close aria-label="關閉"><i data-i="close"></i></button>
             </header>
             <div id="showDesk"></div>

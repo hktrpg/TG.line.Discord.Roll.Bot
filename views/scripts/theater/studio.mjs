@@ -19,6 +19,7 @@ import { initSceneLibrary, sceneFile } from './scene-library.mjs';
 import { createHistory } from './history.mjs';
 import { openStore } from './storage.mjs';
 import { initAccount } from './account.mjs';
+import { rasterPart } from './selection.mjs';
 import { initLayerTools, blendNames } from './layer-tools.mjs';
 import { initTitles } from './title.mjs';
 import { formats, blends } from './geometry.mjs';
@@ -95,7 +96,7 @@ function finishEdit(key) {
     historyButtons();
 }
 async function restoreEdit(redo) {
-    if (loading || drag || document.querySelector('dialog[open]')) return;
+    if (loading || drag || document.querySelector('dialog[open]:not(#show)')) return;
     tools?.done();
     loading = true;
     $('studio').inert = true;
@@ -140,7 +141,7 @@ function historyControls() {
                 event.keyCode === 229 ||
                 event.altKey ||
                 !(event.ctrlKey || event.metaKey) ||
-                document.querySelector('dialog[open]')
+                document.querySelector('dialog[open]:not(#show)')
             )
                 return;
             const el = event.target;
@@ -300,7 +301,7 @@ function update() {
     $('ratio').value = s.ratio || '16:9';
     refreshTitles?.();
     $('title').textContent = project.name;
-    $('showTitle').textContent = s.name;
+    $('previewTitle').textContent = s.name;
     $('count').textContent = project.scenes.length + labelText(' 幕');
     $('counter').textContent = padded(idx + 1) + ' / ' + padded(project.scenes.length);
     for (const key of ['particle', 'tone', 'shade', 'seconds', 'transition']) $(key).value = s[key];
@@ -378,7 +379,7 @@ function show(auto) {
     if (auto && !playing) play();
 }
 function select(i) {
-    if (selected !== i) tools?.done();
+    if (selected !== i) tools?.changeLayer();
     selected = i;
     stack();
     props();
@@ -502,7 +503,11 @@ function props() {
         let value;
         if (config.options) for (const [v, t] of Object.entries(config.options)) el.add(new Option(t, v));
         else if (config.max) {
-            value = node('span', (l[key] ?? config.defaultValue) + (config.unit || ''), 'rangeValue');
+            value = node(
+                'span',
+                Math.round(l[key] ?? config.defaultValue) + (config.unit || ''),
+                'rangeValue',
+            );
             label.append(value);
             el.type = 'range';
             el.min = config.min || 0;
@@ -788,7 +793,9 @@ async function insertLayers(items, assets, replace = 0) {
     list.splice(position, replace, ...items);
     const scenes = [...project.scenes];
     scenes[idx] = { ...origin, layers: list };
-    const draft = { ...project, scenes, assets: { ...project.assets, ...assets } };
+    const used = new Set(scenes.flatMap((s) => s.layers.map((l) => l.asset)));
+    const retained = Object.entries(project.assets).filter(([id]) => used.has(id));
+    const draft = { ...project, scenes, assets: { ...Object.fromEntries(retained), ...assets } };
     const cache = await loadImages(draft, images);
     if (revision !== authorVersion || current() !== origin || chosen() !== original || loading) {
         releaseModels(cache, images);
@@ -796,11 +803,11 @@ async function insertLayers(items, assets, replace = 0) {
     }
     edits.before();
     tools.done();
+    releaseModels(images, cache);
     images = cache;
     project.assets = draft.assets;
     origin.layers = list;
-    selected = position + items.length - 1;
-    prune();
+    selected = items.length > 0 ? position + items.length - 1 : Math.min(position, list.length - 1);
     update();
     changed();
 }
@@ -813,14 +820,13 @@ function paste(l, data) {
     }
     return insertLayers([l], assets);
 }
-function rasterize(mask, remainder) {
-    const assets = {};
-    const items = (remainder ? [remainder, mask] : [mask]).map((canvas) => {
-        const asset = 'img-' + crypto.randomUUID();
-        assets[asset] = canvas.toDataURL('image/webp', 0.95);
-        return layer('raster', { asset });
-    });
-    return insertLayers(items, assets, remainder ? 1 : 0);
+function insertParts(parts, replace = 0) {
+    const assets = Object.fromEntries(parts.map(({ layer, data }) => [layer.asset, data]));
+    return insertLayers(
+        parts.map((part) => part.layer),
+        assets,
+        replace,
+    );
 }
 function flatten(count) {
     const cv = node('canvas');
@@ -829,9 +835,9 @@ function flatten(count) {
     const ctx = cv.getContext('2d');
     const list = layers().slice(selected - count + 1, selected + 1);
     for (const l of list) paintLayer(ctx, l, images, 0, cv.width, cv.height);
-    const asset = 'img-' + crypto.randomUUID();
-    const data = cv.toDataURL('image/webp', 0.95);
-    return insertLayers([layer('raster', { asset, name: chosen().name })], { [asset]: data }, count);
+    const part = rasterPart(cv, chosen().name, list);
+    if (!part) throw new Error(labelText('選區沒有可用像素。'));
+    return insertParts([part], count);
 }
 function point(e) {
     const r = stage.getBoundingClientRect();
@@ -859,7 +865,7 @@ function canvasControls() {
         point,
         hit,
         paste,
-        rasterize,
+        insertParts,
         flatten,
         go: goto,
         remove: removeLayer,
@@ -890,10 +896,9 @@ function canvasControls() {
     });
     stage.addEventListener('pointerdown', (e) => {
         if (playing || !e.isPrimary || e.button !== 0 || tools.down(e)) return;
-        if ($('show').open) return;
         const i = hit(e);
         if (i === -1) return;
-        tab('layers');
+        if (!$('show').open) tab('layers');
         select(i);
         const l = chosen();
         if (l.locked) return;
@@ -944,6 +949,7 @@ function showCue(cue, index) {
         list.push(target);
     }
     Object.assign(target, cue, { visible: true, opacity: target.opacity || 100 });
+    if (chosen() !== target) tools.done();
     selected = list.indexOf(target);
     s.cueIndex = index;
     update();
@@ -1101,8 +1107,12 @@ async function studio() {
     $('play').addEventListener('click', play);
     historyControls();
     canvasControls();
-    const account = initAccount(() => project, replaceProject);
-    const publishCue = initShare(
+    const account = initAccount(
+        () => project,
+        replaceProject,
+        () => rollUI?.(true),
+    );
+    const { publishCue, shareRoll } = initShare(
         () => {
             stop();
             spinUntil = 0;
@@ -1116,6 +1126,7 @@ async function studio() {
     initSceneLibrary(() => sceneFile(project, current()), insertSavedScene);
     rollUI = initRoll({
         account,
+        shareRoll,
         add,
         scene: current,
         selected: chosen,

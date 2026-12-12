@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHistory } from '../../views/scripts/theater/history.mjs';
-import { example, layer, valid } from '../../views/scripts/theater/scene.mjs';
+import { example, isSceneImage, layer, valid } from '../../views/scripts/theater/scene.mjs';
 globalThis.matchMedia = () => ({ matches: false });
 const { parseCues } = await import('../../views/scripts/theater/script.mjs');
 const { sceneFile } = await import('../../views/scripts/theater/scene-library.mjs');
@@ -121,6 +121,7 @@ assert.ok(valid(styled));
 const die = first.layers.at(-1);
 for (const [key, value] of Object.entries({
     secret: true,
+    sceneImage: 'yes',
     skew: 90,
     warp: Infinity,
     blend: 'invalid',
@@ -133,3 +134,31 @@ for (const [key, value] of Object.entries({
 assert.equal(die.dice[0].value, 3);
 first.ratio = '3:0';
 assert.ok(!valid(styled));
+
+assert.ok(isSceneImage(layer('background', { asset: 'library' })));
+assert.ok(isSceneImage(layer('raster', { asset: id, sceneImage: true })));
+assert.ok(!isSceneImage(layer('raster', { asset: id })));
+assert.ok(!isSceneImage(die));
+
+const { cornerScale } = await import('../../views/scripts/theater/transform.mjs');
+const { hkCommand, publicRoll } = await import('../../views/scripts/theater/roll.mjs');
+const { rollFrame } = await import('../../views/scripts/theater/share.mjs');
+const center = { x: 40, y: 70 },
+    anchor = { x: 60, y: 50 },
+    corner = { x: 20, y: 90 };
+assert.deepEqual(cornerScale(center, anchor, corner, -20, 20, 100), { scale: 150, x: 30, y: 80 });
+assert.deepEqual(cornerScale(center, anchor, corner, -80, 80, 100), { scale: 200, x: 20, y: 90 });
+for (const prefix of ['dr', 'DDR', 'ddDr']) {
+    assert.deepEqual(hkCommand('  ' + prefix + '   1d6 '), { command: '1d6', secret: true });
+}
+assert.deepEqual(hkCommand('dragon'), { command: 'dragon', secret: false });
+assert.deepEqual(hkCommand('dr'), { command: '', secret: true });
+assert.equal(publicRoll({ secret: true, text: 'private' }), null);
+assert.equal(rollFrame({ ...die, secret: true }), null);
+assert.equal(rollFrame(layer('note')), null);
+const publicDie = publicRoll({ text: '3', dice: die.dice }, { style: 1, display: 'physical' });
+const snapshot = rollFrame(publicDie);
+assert.equal(snapshot.layers.length, 1);
+assert.equal(snapshot.titleStyle, 'none');
+assert.deepEqual(snapshot.layers[0], { ...publicDie, x: 640, y: 360, scale: 200 });
+assert.equal(publicDie.scale, 100);

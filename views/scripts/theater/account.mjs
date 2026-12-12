@@ -6,13 +6,14 @@ const sessionKey = 'theater-card-session';
 const action = { roll: t('擲骰'), publish: t('發佈場景'), send: t('傳送此圖') };
 const date = (value) => new Date(value).toLocaleString();
 
-export function initAccount(getProject, replaceProject) {
+export function initAccount(getProject, replaceProject, resetRoll) {
     let token,
         profile,
         busy = false;
     const dialog = $('accountDialog');
     const say = (text) => ($('accountStatus').textContent = text);
     function session(value) {
+        if (token !== value) resetRoll();
         token = value;
         profile = null;
         try {
@@ -24,6 +25,7 @@ export function initAccount(getProject, replaceProject) {
         $('profilePanel').hidden = true;
         $('recentActivity').replaceChildren();
         $('cloudSlot').replaceChildren();
+        $('target').replaceChildren();
         $('accountName').textContent = '';
         $('loginForm').reset();
     }

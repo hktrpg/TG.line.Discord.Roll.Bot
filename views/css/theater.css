@@ -739,6 +739,13 @@ html {
     background: var(--inset);
     border-bottom: 1px solid var(--border);
 }
+#toolStrip small {
+    width: 100%;
+    text-align: center;
+}
+#insertRoll, #shareRoll {
+    flex: 1;
+}
 #toolStrip input {
     width: 120px;
     margin: 0;
@@ -779,7 +786,8 @@ html {
     overflow: hidden;
 }
 .quickMenu button {
-    padding: 5px 9px 5px 23px;
+    padding: 4px 9px 4px 23px;
+    min-height: 26px;
     border: none;
     border-radius: 4px;
     background: transparent;
@@ -803,10 +811,21 @@ html {
     font-size: 17px;
     line-height: 1;
 }
-.quickMenu [aria-checked='true']::before {
-    content: '✓';
+.quickMenu [aria-checked]::before {
+    content: '';
     position: absolute;
     left: 6px;
+    width: 12px;
+    height: 12px;
+    border: 1px solid #938a9e;
+    border-radius: 3px;
+}
+.quickMenu [aria-checked='true']::before {
+    content: '✓';
+    background: #cfb6ff;
+    color: #211531;
+    font: bold 11px/12px sans-serif;
+    text-align: center;
 }
 .quickMenu hr {
     margin: 4px 7px;

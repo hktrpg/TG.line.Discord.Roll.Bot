@@ -1,14 +1,29 @@
 import { labelText } from './locale.mjs';
 import { $, api, wait, download, toast } from './ui.mjs';
-import { blob } from './scene.mjs';
+import { blob, W, H } from './scene.mjs';
 const prefix = 'theater/rooms';
 const store = 'hktrpg-theater-room-1';
+
+// Build from the public result alone. No stage layers, notes or scene metadata enter this image.
+export function rollFrame(dice) {
+    if (dice?.kind !== 'dice' || dice.secret) return null;
+    return {
+        name: labelText('擲骰結果'),
+        ratio: '16:9',
+        layers: [{ ...dice, x: W / 2, y: H / 2, scale: 200 }],
+        titleStyle: 'none',
+        particle: 'none',
+        tone: 'none',
+        shade: 0,
+    };
+}
 
 export function initShare(getScene, renderStill, account) {
     const baseFrame = document.createElement('canvas');
     let room,
         revision,
         captured,
+        rollOnly = false,
         busy = false,
         pending,
         sent = false;
@@ -23,7 +38,7 @@ export function initShare(getScene, renderStill, account) {
         $('send').textContent = pending ? labelText('查詢傳送結果') : labelText('傳送此圖');
     }
     function invitation() {
-        $('invitation').hidden = !room;
+        $('invitation').hidden = rollOnly || !room;
         $('link').value = room ? location.origin + '/theater#watch=' + room.id : '';
         try {
             if (room) sessionStorage.setItem(store, JSON.stringify(room));
@@ -57,15 +72,18 @@ export function initShare(getScene, renderStill, account) {
             controls();
         }
     }
-    $('sharing').addEventListener('click', () => {
-        if (busy) {
-            $('share').showModal();
-            return;
-        }
-        captured = getScene();
-        renderStill(baseFrame, { ...captured, particle: 'none' });
+    function openShare(dice) {
+        if (busy) return toast(labelText('請等上次操作完成。'));
+        const frame = dice ? rollFrame(dice) : getScene();
+        if (!frame) return;
+        rollOnly = !!dice;
+        captured = frame;
+        if (!rollOnly) renderStill(baseFrame, { ...captured, particle: 'none' });
         renderStill($('snapshot'), captured);
-        $('channels').open = false;
+        $('shareTitle').textContent = labelText(rollOnly ? '只傳骰圖' : '發佈場景');
+        $('playerInfo').hidden = $('publish').hidden = rollOnly;
+        $('target').replaceChildren();
+        $('channels').open = rollOnly;
         $('pairCode').hidden = true;
         if (room && Date.parse(room.expires) <= Date.now()) {
             room = null;
@@ -87,9 +105,11 @@ export function initShare(getScene, renderStill, account) {
                     throw error;
                 }
             }
+            if ($('channels').open) await targets();
             if (pending) say(labelText('上次傳送仍待確認，請先查詢結果。'));
         });
-    });
+    }
+    $('sharing').addEventListener('click', () => openShare());
     async function publishFrame() {
         const user = account.token;
         await ensure();
@@ -100,7 +120,9 @@ export function initShare(getScene, renderStill, account) {
         account.record('publish', name, user);
         return labelText('已發佈第 ') + revision + labelText(' 幕。');
     }
-    $('publish').addEventListener('click', () => task(async () => say(await publishFrame())));
+    $('publish').addEventListener('click', () => {
+        if (!rollOnly) task(async () => say(await publishFrame()));
+    });
     $('endRoom').addEventListener('click', () =>
         task(async () => {
             if (!confirm(labelText('關閉後玩家連結和頻道配對將失效。確定關閉？'))) return;
@@ -139,7 +161,7 @@ export function initShare(getScene, renderStill, account) {
         if (list.some((t) => t.key === selected)) $('target').value = selected;
     }
     $('channels').addEventListener('toggle', () => {
-        if ($('channels').open) task(targets);
+        if ($('channels').open && $('target').options.length === 0) task(targets);
     });
     $('pair').addEventListener('click', () =>
         task(async () => {
@@ -160,11 +182,13 @@ export function initShare(getScene, renderStill, account) {
         task(async () => {
             if (!pending) {
                 const target = $('target').value;
+                const label = $('target').selectedOptions[0]?.text;
                 const user = account.token;
                 if (!target || (target.startsWith('card-') && !user)) return;
                 await ensure();
                 const image = await blob($('snapshot'));
-                pending = { id: crypto.randomUUID(), user, label: $('target').selectedOptions[0].text };
+                if (user !== account.token) throw new Error(labelText('請重新登入角色卡帳戶。'));
+                pending = { id: crypto.randomUUID(), user, label };
                 say(labelText('正在提交…'));
                 try {
                     const headers = target.startsWith('card-') ? { 'X-Card-Token': user } : {};
@@ -199,7 +223,7 @@ export function initShare(getScene, renderStill, account) {
             say(labelText('等待逾時，請查詢傳送結果。'));
         }),
     );
-    return async function publishCue() {
+    async function publishCue() {
         if (busy) throw new Error(labelText('請等上次操作完成。'));
         if (!room || Date.parse(room.expires) <= Date.now() || revision === undefined) {
             $('sharing').click();
@@ -218,5 +242,6 @@ export function initShare(getScene, renderStill, account) {
             busy = false;
             controls();
         }
-    };
+    }
+    return { publishCue, shareRoll: openShare };
 }

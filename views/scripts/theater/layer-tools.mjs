@@ -12,19 +12,42 @@ export const blendNames = ['正常', '色彩增值', '濾色', '覆蓋', '柔光
 export function initLayerTools(editor) {
     const { chosen, layers, select, current, point, edit, stop } = editor;
     const stage = $('stage');
-    let clipboard, scene, dimensions;
+    let clipboard,
+        scene,
+        dimensions,
+        preferLayer = false;
+    const useSystemClipboard = () => {
+        preferLayer = false;
+    };
+    window.addEventListener('blur', useSystemClipboard);
+    document.addEventListener('copy', useSystemClipboard);
+    document.addEventListener('cut', useSystemClipboard);
     const transform = createTransform(editor, done);
-    const selection = createSelection(stage, point, editor.rasterize, transform.close);
+    const selection = createSelection(stage, point, editor.insertParts, transform.close);
     function done() {
         selection.close();
         transform.close();
     }
-    function copy(cut = false) {
+    async function copy(cut = false) {
         const layer = chosen();
         if (!layer || (cut && layer.locked)) return;
+        if (selection.active) {
+            if (!selection.hasArea || !layer.visible) return;
+            clipboard = await selection.pixels(cut ? 'cutClipboard' : 'clipboard', layer, editor.images());
+            preferLayer = true;
+            toast(t(cut ? '已剪下選區' : '已複製選區'));
+            return;
+        }
         clipboard = { layer: structuredClone(layer), data: editor.asset(layer.asset) };
+        preferLayer = true;
         if (cut) editor.remove();
         toast(t(cut ? '已剪下圖層' : '已複製圖層'));
+    }
+    function duplicate() {
+        const layer = chosen();
+        if (!layer) return;
+        if (!selection.active) return editor.duplicate(layer);
+        if (selection.hasArea && layer.visible) return selection.pixels('copy', layer, editor.images());
     }
     function paste() {
         if (clipboard) return editor.paste(structuredClone(clipboard.layer), clipboard.data);
@@ -41,21 +64,30 @@ export function initLayerTools(editor) {
         const dice = l.kind === 'dice';
         const flags = dice ? diceFlags : { showBackground: '顯示背景', showTitle: '顯示標題' };
         const options = Object.entries(flags).map(([key, label]) => {
-            const forced = key === 'showText' && (!l.dice?.length || l.display === 'text');
+            const forced = key === 'showText' && !l.dice?.length;
             return [
                 label,
-                !forced && (() => edit(l, { [key]: l[key] === false })),
+                !forced &&
+                    (() => {
+                        if (key === 'showText' && l.display === 'text')
+                            edit(l, { display: 'physical', showText: false });
+                        else edit(l, { [key]: l[key] === false });
+                    }),
                 '',
-                forced || l[key] !== false,
+                () => forced || (key === 'showText' && l.display === 'text') || l[key] !== false,
             ];
         });
         if (dice) {
-            const only = Object.entries(diceOnly).every(([key, value]) => l[key] === value);
+            const only = () =>
+                l.dice.length > 0 && Object.entries(diceOnly).every(([key, value]) => l[key] === value);
             options.unshift([
                 '只顯示骰子',
                 l.dice.length > 0 &&
                     (() =>
-                        edit(l, only ? { showBackground: true, showTitle: true, showText: true } : diceOnly)),
+                        edit(
+                            l,
+                            only() ? { showBackground: true, showTitle: true, showText: true } : diceOnly,
+                        )),
                 '',
                 only,
             ]);
@@ -65,22 +97,22 @@ export function initLayerTools(editor) {
     function open(event, index) {
         stop();
         if (index != null && index >= 0 && index !== layers().indexOf(chosen())) {
-            if (!selection.active) done();
             select(index);
         }
         const l = chosen(),
             i = layers().indexOf(l),
             last = layers().length - 1;
+        const canCopy = l && (!selection.active || (l.visible && selection.hasArea));
         const items = [];
         if (l && !l.locked && ['dice', 'note', 'dialogue'].includes(l.kind))
             items.push(...styleOptions(l), null);
         items.push(
-            ['剪下', l && !l.locked && (() => copy(true)), 'Ctrl+X'],
-            ['複製', l && (() => copy()), 'Ctrl+C'],
+            ['剪下', canCopy && !l.locked && (() => copy(true)), 'Ctrl+X'],
+            ['複製', canCopy && (() => copy()), 'Ctrl+C'],
             ['貼上', clipboard ? paste : pasteImage, 'Ctrl+V'],
             ['貼上圖片', pasteImage],
             ['新增圖層', editor.addMenu],
-            ['複製圖層', l && (() => editor.duplicate(l)), 'Ctrl+J'],
+            [selection.hasArea ? '透過拷貝的圖層' : '複製圖層', canCopy && duplicate, 'Ctrl+J'],
             ['選取範圍', selection.options(l, editor.images())],
             null,
             ['自由變形', l?.visible && !l.locked && transform.free, 'Ctrl+T'],
@@ -89,10 +121,19 @@ export function initLayerTools(editor) {
         if (l) {
             const below = layers()[i - 1];
             items.push(
-                ['轉為像素圖層', l.visible && !l.locked && (() => editor.flatten(1))],
                 [
-                    '向下合併',
-                    l.visible && !l.locked && below?.visible && !below.locked && (() => editor.flatten(2)),
+                    '像素與合併',
+                    [
+                        ['轉為像素圖層', l.visible && !l.locked && (() => editor.flatten(1))],
+                        [
+                            '向下合併',
+                            l.visible &&
+                                !l.locked &&
+                                below?.visible &&
+                                !below.locked &&
+                                (() => editor.flatten(2)),
+                        ],
+                    ],
                 ],
                 [
                     '混合模式',
@@ -147,7 +188,7 @@ export function initLayerTools(editor) {
         e.isComposing ||
         editor.busy() ||
         e.target.isContentEditable ||
-        e.target.closest('input, textarea, select, dialog:not(#show)') ||
+        e.target.closest('input:not(#toolStrip input[type=range]), textarea, select, dialog:not(#show)') ||
         document.querySelector('dialog[open]:not(#show)') ||
         String(globalThis.getSelection());
     document.addEventListener(
@@ -155,25 +196,36 @@ export function initLayerTools(editor) {
         run((e) => {
             if (skip(e)) return;
             const key = e.key.toLowerCase();
-            if (key === 'escape' && (transform.active || selection.active)) {
+            if (key === 'enter' && transform.active && !e.target.closest('#toolStrip button')) {
                 e.preventDefault();
                 done();
+                editor.props();
+                return;
+            }
+            if (key === 'escape' && (transform.active || selection.active)) {
+                e.preventDefault();
+                if (transform.active) transform.cancel();
+                else done();
                 return;
             }
             const l = chosen();
+            if (e.target.closest('#toolStrip input')) return;
             if (!e.ctrlKey && !e.metaKey) {
                 if (key === 'delete' && l && !l.locked && !selection.active) editor.remove();
                 return;
             }
-            if (key === 'v') return; // Native paste also carries images copied outside the studio.
+            if (key === 'v' && preferLayer) {
+                e.preventDefault();
+                return paste();
+            }
             if (!['x', 'c', 'j', 't', 'd'].includes(key)) return;
             e.preventDefault();
             closePopup();
             if (key === 'd') return done();
             if (!l) return;
-            if (key === 'j') return editor.duplicate(l);
+            if (key === 'j') return duplicate();
             if (key === 't') return e.altKey && e.shiftKey ? transform.again() : transform.free();
-            copy(key === 'x');
+            return copy(key === 'x');
         }),
     );
     document.addEventListener(
@@ -189,6 +241,7 @@ export function initLayerTools(editor) {
     return {
         open,
         done,
+        changeLayer: transform.close,
         down(event) {
             return selection.active ? selection.down(event) : transform.down(event);
         },

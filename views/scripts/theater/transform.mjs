@@ -1,6 +1,7 @@
 import { labelText as t } from './locale.mjs';
 import { $, button, node } from './ui.mjs';
 import { transformDefaults } from './geometry.mjs';
+import { W, H } from './scene.mjs';
 
 const sliders = {
     scale: ['縮放', 20, 200],
@@ -13,6 +14,26 @@ const sliders = {
 const angle = (degrees) => ((degrees + 540) % 360) - 180;
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
 
+const valueOf = (layer, key) => layer[key] ?? transformDefaults[key];
+
+function bounded(key, value) {
+    if (key === 'x' || key === 'y') return clamp(value, 0, key === 'x' ? W : H);
+    return clamp(Math.round(value), sliders[key][1], sliders[key][2]);
+}
+
+// Project the drag onto the diagonal so the opposite corner stays put even after rotation.
+export function cornerScale(center, anchor, corner, dx, dy, initial) {
+    const vx = corner.x - anchor.x,
+        vy = corner.y - anchor.y;
+    const factor = 1 + (dx * vx + dy * vy) / Math.max(1, vx * vx + vy * vy);
+    const scale = bounded('scale', initial * factor);
+    return {
+        scale,
+        x: anchor.x + ((center.x - anchor.x) * scale) / initial,
+        y: anchor.y + ((center.y - anchor.y) * scale) / initial,
+    };
+}
+
 export function createTransform(editor, done) {
     const { chosen, box, point, edit, edits, changed, finishEdit, stop } = editor;
     const stage = $('stage'),
@@ -20,16 +41,63 @@ export function createTransform(editor, done) {
         overlay = $('overlay');
     let repeat, tool, gesture;
     function close() {
+        if (!tool) return;
+        const { layer, original, keys } = tool;
+        const delta = [...keys]
+            .map((key) => [key, valueOf(layer, key) - valueOf(original, key)])
+            .filter(([, change]) => change);
+        if (delta.length > 0) {
+            repeat = (l) =>
+                Object.fromEntries(
+                    delta.map(([key, change]) => {
+                        const value = valueOf(l, key) + change;
+                        return [key, key === 'rotation' ? angle(value) : bounded(key, value)];
+                    }),
+                );
+        }
+        finishEdit(tool);
         tool = gesture = null;
         overlay.hidden = bar.hidden = true;
         stage.style.cursor = '';
     }
+    function cancel() {
+        if (!tool) return;
+        const { layer, original, keys } = tool;
+        for (const key of keys) {
+            if (Object.hasOwn(original, key)) layer[key] = original[key];
+            else delete layer[key];
+        }
+        close();
+        changed();
+        editor.props();
+    }
+    function accept() {
+        close();
+        editor.props();
+    }
+    document.addEventListener(
+        'pointerdown',
+        (event) => {
+            if (tool && (event.button === 2 || !event.target.closest('#stage, #toolStrip'))) close();
+        },
+        true,
+    );
     function transform(fn) {
         const layer = chosen();
         if (!layer || layer.locked) return;
         done();
         repeat = fn;
         edit(layer, fn(layer));
+    }
+    function handles(frame) {
+        const radius = (5 * stage.width) / stage.clientWidth;
+        const corners = [frame.edge(-1, 0), frame.edge(1, 0), frame.edge(1, 1), frame.edge(-1, 1)];
+        const top = frame.edge(0, 0),
+            bottom = frame.edge(0, 1);
+        const dx = top.x - bottom.x,
+            dy = top.y - bottom.y;
+        const offset = (5 * radius) / Math.hypot(dx, dy);
+        return { radius, corners, top, knob: { x: top.x + offset * dx, y: top.y + offset * dy } };
     }
     function outline() {
         if (!tool) return;
@@ -39,56 +107,59 @@ export function createTransform(editor, done) {
         overlay.width = stage.width;
         overlay.height = stage.height;
         const ctx = overlay.getContext('2d');
-        const radius = (5 * stage.width) / stage.clientWidth;
+        const { radius, corners, top, knob } = handles(frame);
         ctx.strokeStyle = '#f8edff';
         ctx.lineWidth = radius / 4;
         ctx.shadowColor = '#24132f';
         ctx.shadowBlur = 3;
         ctx.fillStyle = '#ae83ff';
-        const w = frame.w / 2,
-            h = frame.h / 2;
-        const corners = [
-            [-w, -h],
-            [w, -h],
-            [w, h],
-            [-w, h],
-        ].map(([x, y]) => frame.project(x, y));
         ctx.beginPath();
-        for (const p of corners) ctx.lineTo(p.x, p.y);
+        for (const side of [0, 1]) {
+            for (let i = 0; i <= 24; i++) {
+                const p = frame.edge((side ? -1 : 1) * (i / 12 - 1), side);
+                ctx.lineTo(p.x, p.y);
+            }
+        }
         ctx.closePath();
         ctx.stroke();
+        if (tool.key === 'free') {
+            ctx.beginPath();
+            ctx.moveTo(top.x, top.y);
+            ctx.lineTo(knob.x, knob.y);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(knob.x, knob.y, radius, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+        }
         for (const p of corners) {
             ctx.fillRect(p.x - radius, p.y - radius, radius * 2, radius * 2);
             ctx.strokeRect(p.x - radius, p.y - radius, radius * 2, radius * 2);
         }
     }
-    function adjust(key, value, group) {
-        const l = chosen();
-        const [, low, high] = sliders[key];
-        const start = l[key] ?? transformDefaults[key];
-        const next = clamp(Math.round(value), low, high);
-        if (next === start) return;
-        edits.before(group, () => (l[key] ?? transformDefaults[key]) === start);
-        l[key] = next;
-        changed();
-        const input = bar.querySelector('[name="' + key + '"]');
-        input.value = next;
-        input.nextSibling.textContent = next;
-    }
-    function remember(key, from) {
-        const delta = chosen()[key] - from;
-        if (!Number.isFinite(delta) || !delta) return;
-        const [, low, high] = sliders[key];
-        repeat = (l) => {
-            const value = (l[key] ?? transformDefaults[key]) + delta;
-            return { [key]: key === 'rotation' ? angle(value) : clamp(value, low, high) };
-        };
+    function adjust(values) {
+        const { layer, original, keys } = tool;
+        let dirty = false;
+        for (const [key, value] of Object.entries(values)) {
+            const next = bounded(key, value);
+            if (next === valueOf(layer, key)) continue;
+            keys.add(key);
+            edits.before(tool, () => [...keys].every((k) => valueOf(layer, k) === valueOf(original, k)));
+            layer[key] = next;
+            dirty = true;
+            const input = bar.querySelector('[name="' + key + '"]');
+            if (input) {
+                input.value = next;
+                input.nextSibling.textContent = next;
+            }
+        }
+        if (dirty) changed();
     }
     function startTool(key) {
         done();
         stop();
         if (!chosen()?.visible || chosen().locked) return;
-        tool = key;
+        tool = { key, layer: chosen(), original: { ...chosen() }, keys: new Set() };
         stage.style.cursor = 'move';
         bar.hidden = false;
         bar.replaceChildren();
@@ -100,56 +171,60 @@ export function createTransform(editor, done) {
             input.name = prop;
             input.min = low;
             input.max = high;
-            input.value = chosen()[prop] ?? transformDefaults[prop];
-            let initial = Number(input.value);
-            input.addEventListener('input', () => adjust(prop, Number(input.value), input));
-            input.addEventListener('change', () => {
-                finishEdit(input);
-                remember(prop, initial);
-                initial = Number(input.value);
-            });
+            input.value = valueOf(chosen(), prop);
+            input.addEventListener('input', () => adjust({ [prop]: Number(input.value) }));
+            input.addEventListener('change', editor.props);
             label.append(input, node('output', input.value));
             bar.append(label);
         }
-        bar.append(
-            button(
-                t('完成'),
-                () => {
-                    done();
-                    editor.props();
-                },
-                'bare',
-            ),
-        );
+        bar.append(button(t('取消'), cancel, 'bare'), button(t('完成'), accept, 'bare'));
+        if (key === 'free') bar.append(node('small', t('拖移圖層 · 拉角縮放 · 拉圓點旋轉')));
         outline();
     }
     function down(event) {
         if (!tool) return false;
         const [x, y] = point(event);
-        const { x: cx, y: cy } = box().project(0, 0);
-        const prop = tool === 'free' ? (event.shiftKey ? 'rotation' : 'scale') : tool;
-        gesture = { prop, cx, cy, x, y, value: chosen()[prop] ?? transformDefaults[prop] };
+        const frame = box(),
+            center = frame.project(0, 0);
+        let prop = tool.key,
+            anchor,
+            corner;
+        if (prop === 'free') {
+            const { radius, corners, knob } = handles(frame);
+            const near = (p) => Math.hypot(x - p.x, y - p.y) <= radius * 2.4;
+            const i = corners.findIndex(near);
+            if (near(knob) || event.shiftKey) prop = 'rotation';
+            else if (i !== -1) {
+                prop = 'scale';
+                corner = corners[i];
+                anchor = corners[(i + 2) % 4];
+            } else prop = 'move';
+        }
+        gesture = { prop, center, x, y, anchor, corner, value: valueOf(chosen(), prop) };
         stage.setPointerCapture(event.pointerId);
         return true;
     }
     function move(event) {
         if (!gesture) return;
         const [x, y] = point(event);
-        const { prop, cx, cy, x: a, y: b, value } = gesture;
+        const { prop, center, x: a, y: b, value, anchor, corner } = gesture;
+        const { x: cx, y: cy } = center;
+        if (prop === 'move' || anchor) {
+            const next = anchor
+                ? cornerScale(center, anchor, corner, x - a, y - b, value)
+                : { x: cx + x - a, y: cy + y - b };
+            return adjust({ ...next, x: (next.x * W) / stage.width, y: (next.y * H) / stage.height });
+        }
         let next = value + (x - a) / 4;
         if (prop === 'scale')
             next = (value * Math.hypot(x - cx, y - cy)) / Math.max(1, Math.hypot(a - cx, b - cy));
         if (prop === 'rotation')
             next = angle(value + ((Math.atan2(y - cy, x - cx) - Math.atan2(b - cy, a - cx)) * 180) / Math.PI);
         if (prop === 'warp' || prop === 'distort') next = value + (y - b) / 4;
-        adjust(prop, next, gesture);
+        adjust({ [prop]: next });
     }
     function end() {
-        if (!gesture) return;
-        remember(gesture.prop, gesture.value);
-        finishEdit(gesture);
         gesture = null;
-        editor.props();
     }
     function transformOptions() {
         return [
@@ -173,13 +248,14 @@ export function createTransform(editor, done) {
         move,
         end,
         close,
+        cancel,
         options: transformOptions,
         free: () => startTool('free'),
         again: () => {
             if (repeat) transform(repeat);
         },
         refresh() {
-            if (tool && chosen()?.locked) close();
+            if (tool && (chosen() !== tool.layer || chosen().locked || !chosen().visible)) close();
             if (tool) outline();
         },
     };

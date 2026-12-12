@@ -1,8 +1,44 @@
 import { $, node, button } from './ui.mjs';
 import { labelText as t } from './locale.mjs';
-import { paintLayer } from './scene.mjs';
+import { layer as makeLayer, paintLayer, isSceneImage, W, H } from './scene.mjs';
 
-export function createSelection(stage, point, rasterize, beforeSelect) {
+// Keep the original stage position, but transform and hit-test only the occupied pixels.
+export function rasterPart(canvas, name, sources = []) {
+    const { width, height } = canvas;
+    const { data } = canvas.getContext('2d').getImageData(0, 0, width, height);
+    let left = width,
+        right = -1,
+        top = height,
+        bottom = -1;
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            if (!data[(y * width + x) * 4 + 3]) continue;
+            left = Math.min(left, x);
+            right = Math.max(right, x);
+            top = Math.min(top, y);
+            bottom = y;
+        }
+    }
+    if (right < left) return null;
+    const cropped = node('canvas');
+    cropped.width = right - left + 1;
+    cropped.height = bottom - top + 1;
+    cropped.getContext('2d').drawImage(canvas, -left, -top);
+    const dataUrl = cropped.toDataURL('image/webp', 0.95);
+    if (!dataUrl.startsWith('data:image/webp;') || dataUrl.length > 3_000_000)
+        throw new Error(t('圖片格式不支援或超過專案容量。'));
+    const layer = makeLayer('raster', {
+        asset: 'img-' + crypto.randomUUID(),
+        x: ((left + cropped.width / 2) * W) / width,
+        y: ((top + cropped.height / 2) * H) / height,
+    });
+    if (name) layer.name = name;
+    if (sources.some(isSceneImage)) layer.sceneImage = true;
+    if (sources.length === 1 && sources[0].blend) layer.blend = sources[0].blend;
+    return { layer, data: dataUrl };
+}
+
+export function createSelection(stage, point, insertParts, beforeSelect) {
     const overlay = $('overlay');
     let area, saved, start, moving, mode;
     const canvas = () => {
@@ -105,7 +141,15 @@ export function createSelection(stage, point, rasterize, beforeSelect) {
     function end() {
         if (!start) return;
         start = moving = null;
-        if (area && mode === 'rect') begin('move');
+        if (area && mode === 'rect') {
+            const [[x, y], , [endX, endY]] = area.points;
+            if (Math.abs(x - endX) < 1 || Math.abs(y - endY) < 1) {
+                area = null;
+                outline();
+                return;
+            }
+            begin('move');
+        }
     }
     function resize(factor) {
         const center = [0, 1].map((k) => area.points.reduce((sum, p) => sum + p[k], 0) / area.points.length);
@@ -121,22 +165,33 @@ export function createSelection(stage, point, rasterize, beforeSelect) {
             ctx.lineWidth = 5;
             ctx.stroke(path());
         } else ctx.fill(path(), 'evenodd');
-        if (operation === 'fill' || operation === 'stroke') return rasterize(mask);
+        if (operation === 'fill' || operation === 'stroke') {
+            const part = rasterPart(mask);
+            if (!part) throw new Error(t('選區沒有可用像素。'));
+            return insertParts([part]);
+        }
         const source = canvas(),
             paint = source.getContext('2d');
         paintLayer(paint, { ...layer, blend: 'source-over' }, images, 0, source.width, source.height);
         ctx.filter = 'none';
         ctx.globalCompositeOperation = 'source-in';
         ctx.drawImage(source, 0, 0);
-        if (operation === 'copy') return rasterize(mask);
+        const part = rasterPart(mask, null, [layer]);
+        if (!part) throw new Error(t('選區沒有可用像素。'));
+        if (operation === 'copy') return insertParts([part]);
+        if (operation === 'clipboard') return part;
         // Use the selection mask itself, not the opacity of the selected pixels.
         paint.globalCompositeOperation = 'destination-out';
         paint.filter = 'blur(' + area.feather + 'px)';
         paint.fill(path(), 'evenodd');
-        return rasterize(mask, source);
+        const remainder = rasterPart(source, layer.name, [layer]);
+        const parts = remainder ? [remainder] : [];
+        if (operation === 'cut') parts.push(part);
+        await insertParts(parts, 1);
+        return part;
     }
     function options(layer, images) {
-        const visible = layer?.visible;
+        const visible = layer?.visible && layer.opacity > 0;
         return [
             ['矩形選取', () => begin()],
             ['取消選取', area && close, 'Ctrl+D'],
@@ -197,6 +252,10 @@ export function createSelection(stage, point, rasterize, beforeSelect) {
         move,
         end,
         options,
+        pixels,
+        get hasArea() {
+            return Boolean(area);
+        },
         get active() {
             return Boolean(mode);
         },

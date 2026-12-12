@@ -134,6 +134,7 @@ export function valid(p) {
                     !l ||
                     !str(l.name, 60) ||
                     !validStyle(l) ||
+                    (l.sceneImage !== undefined && typeof l.sceneImage !== 'boolean') ||
                     !between(l.scale, 20, 200) ||
                     !between(l.opacity, 0, 100) ||
                     !between(l.x, 0, W) ||
@@ -377,7 +378,6 @@ export function paintLayer(c, l, images, spin, width, height) {
         const contains = box.contains;
         box.contains = (x, y) => {
             if (!contains(x, y)) return false;
-            if (l.warp || l.distort || l.perspective) return true;
             const local = box.local(x, y);
             const px = (local.x / w + 0.5) * im.width;
             const py = (local.y / h + 0.5) * im.height;
@@ -439,6 +439,10 @@ export function particles(c, s, time, width = c.canvas.width, height = c.canvas.
         }
     }
 }
+// Cutouts from artwork stay below the scene colour treatment, like the original image.
+export function isSceneImage(l) {
+    return !!l.asset && (l.kind !== 'raster' || l.sceneImage === true);
+}
 export function render(canvas, s, images, { time = 0, mini = false, spin = 0 } = {}) {
     const [width, height] = dimensions(s);
     const scale = mini ? 0.225 : 1;
@@ -450,7 +454,7 @@ export function render(canvas, s, images, { time = 0, mini = false, spin = 0 } =
     c.setTransform(w / width, 0, 0, h / height, 0, 0);
     c.fillStyle = '#211b2b';
     c.fillRect(0, 0, width, height);
-    const lastImage = s.layers.findLastIndex((l) => l.asset && l.visible && l.kind !== 'raster');
+    const lastImage = s.layers.findLastIndex((l) => l.visible && isSceneImage(l));
     if (lastImage === -1) effects(c, s, width, height);
     const boxes = s.layers.map((l, i) => {
         const box = mini && !l.asset ? null : paintLayer(c, l, images, spin, width, height);

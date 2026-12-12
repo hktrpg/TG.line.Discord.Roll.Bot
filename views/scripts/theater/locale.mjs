@@ -1,4 +1,11 @@
 const labels = {
+    '像素與合併': ['Rasterize & merge', '栅格化与合并'],
+    '已剪下選區': ['Selection cut', '已剪切选区'],
+    '已複製選區': ['Selection copied', '已复制选区'],
+    '選區沒有可用像素。': ['No pixels in the selection.', '选区没有可用像素。'],
+    '取消': ['Cancel'],
+    '只傳骰圖': ['Share roll only', '仅发送骰图'],
+    '拖移圖層 · 拉角縮放 · 拉圓點旋轉': ['Drag to move · Corners to scale · Round handle to rotate', '拖移图层 · 拉角缩放 · 拉圆点旋转'],
     '拖曳角落縮放選區': ['Drag a corner to resize', '拖动角落缩放选区'],
     '登入': ['Sign in', '登录'],
     '畫面比例': ['Aspect ratio', '画面比例'],

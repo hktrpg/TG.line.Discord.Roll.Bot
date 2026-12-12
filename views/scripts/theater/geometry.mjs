@@ -59,14 +59,17 @@ export function geometry(l, width, height, w, h) {
         .scale(scale * (l.flip ? -1 : 1), scale * (l.flipY ? -1 : 1));
     const inverse = matrix.inverse();
     const project = (x, y) => matrix.transformPoint({ x, y });
-    const local = (x, y) => inverse.transformPoint({ x, y });
+    const edge = (u, side) => project((u * w) / 2, edges(l, u, h)[side]);
+    function local(x, y) {
+        const p = inverse.transformPoint({ x, y });
+        const [top, bottom] = edges(l, (2 * p.x) / w, h);
+        return { x: p.x, y: ((p.y - top) / (bottom - top) - 0.5) * h };
+    }
     function contains(x, y) {
         const p = local(x, y);
-        if (Math.abs(p.x) > w / 2) return false;
-        const [top, bottom] = edges(l, (2 * p.x) / w, h);
-        return p.y >= top && p.y <= bottom;
+        return Math.abs(p.x) <= w / 2 && Math.abs(p.y) <= h / 2;
     }
-    return { matrix, project, local, contains, w, h };
+    return { matrix, project, local, contains, edge, w, h };
 }
 
 // Map each vertical strip to its own two edge heights. Perspective tapers both edges,

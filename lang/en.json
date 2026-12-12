@@ -3263,7 +3263,7 @@
   },
   "funny": {
     "game_name": "【Fun Rolls】 sort (3+ opts) choice/random luck daily tarot/joke/anime/quote/filler/almanac/blackjoke/love/fortune/stars/answer flag .me",
-    "help": "【🎲 Fun Commands】\n╭────── 🎯 Random picks ──────\n│ ■ choice / 隨機\n│   Format: (choice)(opt1)(opt2)...\n│   e.g. choice A B C  or  隨機 A B C\n│\n│ ■ Animated wheel: .wl / 輪盤\n│   Format: .wl opt1 opt2 opt3...\n│   e.g. .wl A B C\n│   Discord animation; 2–12 options\n│\n│ ■ sort / 排序\n│   Format: (sort)(opt1)(opt2)...\n│   e.g. 排序 A君 B君 C君\n│\n│ ■ .meN\n│   Format: .meN (text)\n│   e.g. .me1 speak as an NPC\n│   See .myname help\n├────── 🔮 Fortune ──────\n│ ■ 運勢 — luck reading (message contains 運勢)\n│   Format1: (prefix)運勢\n│   Format2: 運勢 (name1) (name2)...\n│   Note: names in the message, max ~30 chars each; up to 10 names\n│ ■ Tarot: 大十字塔羅 / 每日塔羅 / 時間塔羅\n│ ■ 立FLAG — FLAG joke (message contains 立FLAG)\n├────── 📅 Daily ──────\n│ • 每日笑話 — daily joke\n│ • 每日動漫 — daily anime line\n│ • 每日廢話 — daily filler\n│ • 每日一言 — daily quote\n│ • 每日黃曆 — daily almanac\n│ • 每日毒湯 — daily roast\n│ • 每日情話 — daily love line\n│ • 每日靈簽 — daily lot\n│ • 每日淺草簽 — Asakusa lot\n│ • 每日大事 — historical events\n│ • 每日解答 — random answer\n│\n│ ■ Horoscope:\n│   Format: 每日(sign)\n│   e.g. 每日牡羊 / 每日雙魚\n│ Note: daily body often stays Traditional Chinese;\n│ en locale may show a notice prefix\n╰──────────────",
+    "help": "【🎲 Fun Commands】\n╭────── 🎯 Random picks ──────\n│ ■ choice / 隨機\n│   Format: (choice)(opt1)(opt2)...\n│   e.g. choice A B C  or  隨機 A B C\n│\n│ ■ Animated wheel: .wl / 輪盤\n│   Format: .wl opt1 opt2 opt3...\n│   e.g. .wl A B C\n│   Discord animation; 2–12 options\n│\n│ ■ sort / 排序\n│   Format: (sort)(opt1)(opt2)...\n│   e.g. 排序 A君 B君 C君\n│\n│ ■ .meN\n│   Format: .meN (text)\n│   e.g. .me1 speak as an NPC\n│   See .myname help\n├────── 🔮 Fortune ──────\n│ ■ 運勢 — luck reading (message contains 運勢)\n│   Format1: (prefix)運勢\n│   Format2: 運勢 (name1) (name2)...\n│   Note: names in the message, max ~30 chars each; up to 10 names\n│ ■ Tarot: 大十字塔羅 / 每日塔羅 / 時間塔羅\n│ ■ 立FLAG — FLAG joke (message contains 立FLAG)\n├────── 📅 Daily ──────\n│ • 每日笑話 — daily joke\n│ • 每日動漫 — daily anime line\n│ • 每日廢話 — daily filler\n│ • 每日一言 — daily quote\n│ • 每日黃曆 — daily almanac\n│ • 每日毒湯 — daily roast\n│ • 每日情話 — daily love line\n│ • 每日靈簽 — daily lot\n│ • 每日淺草簽 — Asakusa lot\n│ • 每日大事 — historical events\n│ • 每日解答 — random answer\n│\n│ ■ Horoscope:\n│   Format: 每日(sign)\n│   e.g. 每日牡羊 / 每日雙魚\n│ Note: daily body often stays Traditional Chinese;\n│ en locale may show a notice prefix\n╰──────────────\nchoice -n 2 A B C (without replacement, pick 1 to the number of options, at least two options)",
     "wheel_min_options": "❌ Need at least 2 options.\n💡 Usage: .wl option1 option2 option3...",
     "default_you": "you",
     "wheel_max_options": "❌ Too many options ({{count}}). Max 12.\n💡 Text mode: choice {{options}}",
@@ -3333,6 +3333,7 @@
     "almanac_direction_s": "S",
     "almanac_direction_e": "E",
     "almanac_direction_w": "W",
+    "limit_usage": "choice -n 2 A B C (without replacement, pick 1 to the number of options, at least two options)",
     "choice_result": "{{cmd}} [ {{options}} ]\n→ {{pick}}",
     "sort_result": "{{cmd}}\n→ [ {{options}} ]",
     "luck_line": "{{name}} : {{luck}}",

@@ -374,6 +374,23 @@ const rollDiceCommand = async function ({
 		rply.buttonCreate = ['隨機 跑團 溫習 打遊戲', '排序 A君 C君 F君 G君', '.re 簽到', '.re 1d100', '今日運勢', '每日塔羅', '立FLAG', '每日大事', '每日笑話', '每日廢話', '每日一言', '每日黃曆', '每日毒湯', '每日情話', '每日靈簽', '每日淺草簽', '每日動漫', '每日解答']
 		return rply;
 	}
+	if (/^(?:排序|隨機|choice)$/i.test(mainMsg[0]) && /^-n$/i.test(mainMsg[1])) {
+		const options = inputStr.trim().split(/\s+/).slice(3);
+		const count = Number(mainMsg[2]);
+		if (!/^[1-9]\d*$/.test(mainMsg[2]) || count > options.length || options.length < 2) {
+			rply.text = translate('funny.limit_usage');
+			return rply;
+		}
+		const selected = [];
+		for (let i = 0; i < count; i++) {
+			const index = rollbase.Dice(options.length) - 1;
+			selected.push(options[index]);
+			options[index] = options.at(-1);
+			options.pop();
+		}
+		rply.text = translate('funny.sort_result', { cmd: mainMsg[0], options: selected.join(', ') });
+		return rply;
+	}
 	if (/^排序|排序$/i.test(mainMsg[0]) && (mainMsg.length >= 4)) {
 		rply.text = SortIt(inputStr, mainMsg, translate);
 		return rply;

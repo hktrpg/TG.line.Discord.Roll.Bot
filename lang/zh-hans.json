@@ -249,6 +249,15 @@
     "fail": "制作失败，请检查图片格式或内容",
     "upload_fail": "上传失败，请检查图片格式或内容"
   },
+  "emoji": {
+    "game_name": "【回复加表情】.emoji",
+    "help": "在 Discord 回复同一频道的消息并输入 .emoji 1 2 3 a b c heart cloud。可用英文关键词或表情，每次最多 10 个，重复只加一次。",
+    "discord_only": ".emoji 仅适用于 Discord。",
+    "invalid": "请输入 1 至 10 个有效关键词或表情，例如 .emoji 🔥 heart。",
+    "reply": "请回复同一频道的消息再使用 .emoji。",
+    "missing": "无法读取原消息。",
+    "failed": "已添加 {{added}}/{{total}} 个表情，无法继续。请检查权限和表情数量。"
+  },
   "forward": {
     "game_name": "【Discord按钮转发功能】",
     "invalid_id": "请提供有效的转发编号",

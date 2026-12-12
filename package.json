@@ -92,6 +92,7 @@
     "discord.js": "^14.27.0",
     "dotenv": "^17.2.0",
     "emoji-regex": "^10.0.0",
+    "emojilib": "4.0.2",
     "express": "^4.22.2",
     "extract-zip": "2.0.1",
     "fuse.js": "^7.5.0",

@@ -241,6 +241,15 @@
     "fail": "Failed to create token. Please check image format.",
     "upload_fail": "Upload failed. Please check image format."
   },
+  "emoji": {
+    "game_name": "【Reply reactions】.emoji",
+    "help": "Reply to a message in this Discord channel with .emoji 1 2 3 a b c heart cloud. Use up to 10 English keywords or emoji. Duplicates are ignored.",
+    "discord_only": ".emoji is available on Discord only.",
+    "invalid": "Use 1 to 10 valid keywords or emoji, for example .emoji 🔥 heart.",
+    "reply": "Use .emoji in a reply to a message in this channel.",
+    "missing": "Could not read the original message.",
+    "failed": "Added {{added}}/{{total}} reactions. Check permissions and reaction limits."
+  },
   "forward": {
     "game_name": "【Discord Button Forward】",
     "invalid_id": "Please provide a valid forward ID.",

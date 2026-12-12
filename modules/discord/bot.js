@@ -3863,6 +3863,10 @@ async function finalizeDiscordParseResult(message, rplyVal, opts = {}) {
 	if (rplyVal.buttonCreate) rplyVal.buttonCreate = await handlingButtonCreate(message, rplyVal.buttonCreate);
 	if (rplyVal.roleReactFlag) await roleReact(channelid, rplyVal, message);
 	if (rplyVal.newRoleReactFlag) await newRoleReact(message, rplyVal);
+	if (rplyVal.replyReactions) {
+		const { reactToReply } = require('./reply-reactions');
+		rplyVal.text = await reactToReply(message, rplyVal.replyReactions, getDiscordT(message));
+	}
 	if (rplyVal.discordEditMessage) await handlingEditMessage(message, rplyVal);
 	if (rplyVal.myspeck) {
 		await __sendMeMessage({ message, rplyVal, groupid });

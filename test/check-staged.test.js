@@ -35,4 +35,4 @@ integration('real staged scan blocks only staged secrets and does not print thei
     } finally {
         fs.rmSync(cwd, { recursive: true, force: true });
     }
-}, 30000);
+}, 30_000);

@@ -210,4 +210,39 @@ describe('roll-worker defer-queue', () => {
 		expect(delivered.some((d) => d.dropped === 'full')).toBe(true);
 		expect(delivered.find((d) => d.dropped === 'full').text).toBeTruthy();
 	});
+
+	it('retries delivery of the same completed roll without replaying it', async () => {
+		const replyTarget = { botname: 'Telegram', chatId: 'c', userid: 'a' };
+		deferQueue.enqueue({ reason: 'transport', params: { userid: 'a', inputStr: '1d6' }, replyTarget });
+		const replay = jest.fn(async () => ({ text: 'rolled' }));
+		const deliver = jest.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(true);
+		deferQueue.registerDeliverer('Telegram', deliver);
+		deferQueue.setReplayFn(replay);
+		expect(await deferQueue.tryDrain()).toMatchObject({ drained: 0, size: 1 });
+		expect(await deferQueue.tryDrain()).toMatchObject({ drained: 1, size: 0 });
+		expect(replay).toHaveBeenCalledTimes(1);
+		expect(deliver.mock.calls[1][1]).toBe(deliver.mock.calls[0][1]);
+	});
+
+	it('expires unstarted jobs even when a previous replay crosses their deadline', async () => {
+		const now = jest.spyOn(Date, 'now').mockReturnValue(1000);
+		try {
+			const deliver = jest.fn();
+			const replay = jest.fn(async () => {
+				now.mockReturnValue(61_000);
+				return { text: 'first' };
+			});
+			deferQueue.registerDeliverer('Telegram', deliver);
+			deferQueue.setReplayFn(replay);
+			for (const userid of ['a', 'b']) {
+				const replyTarget = { botname: 'Telegram', chatId: 'c', userid };
+				expect(deferQueue.enqueue({ reason: 'transport', params: { userid, inputStr: '1d6' }, replyTarget }).ok).toBe(true);
+			}
+			expect(await deferQueue.tryDrain({ batch: 2 })).toMatchObject({ drained: 1, size: 0 });
+			expect(replay).toHaveBeenCalledTimes(1);
+			expect(deliver.mock.calls[1][1]).toMatchObject({ _deferDropped: 'expire' });
+		} finally {
+			now.mockRestore();
+		}
+	});
 });

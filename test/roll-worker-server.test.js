@@ -312,3 +312,63 @@ describe('roll-worker admin reload', () => {
 		expect(reloadCalls[0].drainMs).toBe(5);
 	});
 });
+
+
+describe('worker drain', () => {
+	it.each(['shutdown', 'reload'])('%s rejects new work and waits for the accepted mutation', async mode => {
+		const analytics = require('../modules/analytics');
+		const done = jest.fn();
+		const app = createRollWorkerApp({ allowNoToken: true, performAdminReload: done, performShutdown: done });
+		const { port, server } = await listen(app);
+		const started = Promise.withResolvers();
+		const result = Promise.withResolvers();
+		analytics.parseInput.mockClear().mockImplementationOnce(() => {
+			started.resolve();
+			return result.promise;
+		});
+		const mutation = { botname: 'Telegram', inputStr: '.ch atk', workerRequestId: require('node:crypto').randomUUID() };
+		const pending = httpJson(port, 'POST', '/v1/parse', mutation);
+		try {
+			await started.promise;
+			await httpJson(port, 'POST', '/v1/admin/' + mode, { drainMs: 1000 });
+			const health = await httpJson(port, 'GET', '/health');
+			expect(health.body).toMatchObject({ ok: false, draining: true, inFlight: 1 });
+			for (const url of ['/v1/parse', '/v1/character-action']) {
+				expect(await httpJson(port, 'POST', url, {})).toMatchObject({
+					status: 503, body: { code: 'WORKER_DRAINING', started: false },
+				});
+			}
+			expect(await httpJson(port, 'POST', '/v1/parse', mutation)).toMatchObject({ status: 409 });
+			expect(done).not.toHaveBeenCalled();
+			result.resolve({ text: 'saved' });
+			expect(await pending).toMatchObject({ body: { text: 'saved' } });
+			expect(analytics.parseInput).toHaveBeenCalledTimes(1);
+			expect(done).toHaveBeenCalledTimes(1);
+		} finally {
+			result.resolve({});
+			await new Promise(resolve => server.close(resolve));
+		}
+	});
+
+	it('a lost client does not complete the operation and timeout never claims a safe retry', () => {
+		jest.useFakeTimers();
+		const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+		try {
+			const drain = require('../modules/roll-worker/drain').createWorkerDrain();
+			const res = new (require('node:events').EventEmitter)();
+			const complete = drain.enter(res);
+			const done = jest.fn();
+			drain.stop(3000, done);
+			res.emit('close');
+			jest.advanceTimersByTime(2999);
+			expect(done).not.toHaveBeenCalled();
+			jest.advanceTimersByTime(1);
+			expect(warn).toHaveBeenCalledWith(expect.stringContaining('outcome unknown'));
+			complete();
+			expect(done).toHaveBeenCalledTimes(1);
+		} finally {
+			warn.mockRestore();
+			jest.useRealTimers();
+		}
+	});
+});

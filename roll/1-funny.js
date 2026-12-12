@@ -1,6 +1,7 @@
 "use strict";
 let variables = {};
 const fs = require('fs');
+const path = require('node:path');
 const { SlashCommandBuilder } = require('discord.js');
 const axiosRetry = require('axios-retry').default;
 const { tify: chineseTify } = require('chinese-conv');
@@ -587,7 +588,7 @@ class FunnyRandom {
 		this.random = FunnyRandom.convertArray(txt);
 	}
 	static convertArray(txt) {
-		const data = fs.readFileSync(txt, 'utf8').toString();
+		const data = fs.readFileSync(path.resolve(__dirname, '..', txt), 'utf8').toString();
 		return data.split('\n');
 	}
 	getFunnyRandomResult(translate, keyPrefix, params = {}) {
@@ -1158,7 +1159,7 @@ class Asakusa100 {
 		return this.Asakusa100[random];
 	}
 	createAsakusa100() {
-		const rawdata = fs.readFileSync('./assets/Asakusa100.json');
+		const rawdata = fs.readFileSync(path.join(__dirname, '../assets/Asakusa100.json'));
 		const asakusa100 = JSON.parse(rawdata);
 		this.Asakusa100 = asakusa100.json;
 	}
@@ -1173,7 +1174,7 @@ class WatchMusic100 {
 	}
 	getRandomWatchMusic100() {
 		const random = ('00' + Math.floor(Math.random() * (100) + 1)).slice(-3);
-		const WatchMusic = fs.readFileSync(`./assets/watchmusic100/觀音百籤${random}籤.htm`, 'utf8')
+		const WatchMusic = fs.readFileSync(path.join(__dirname, `../assets/watchmusic100/觀音百籤${random}籤.htm`), 'utf8')
 		const $ = cheerio.load(WatchMusic);
 		let chance = '';
 		$('tr > td').each((i, elem) => {

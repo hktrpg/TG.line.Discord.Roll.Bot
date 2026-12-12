@@ -3,30 +3,19 @@
 //  i.e., `User.js` will become `exports['User']` or `exports.User`
 const fs = require('node:fs');
 const path = require('node:path');
-const util = require('node:util');
 const { Types: { ObjectId } } = require('mongoose');
-const readdir = util.promisify(fs.readdir);
 
-// Create an index of available roll modules
+// Synchronous discovery is a startup barrier for both synchronous matchers and HTTP readiness.
+// A missing directory must fail startup. Command handlers themselves remain lazy.
+const rollDirectory = path.join(__dirname, '..', 'roll');
 const rollModules = new Map();
-
-// Initialize the module index
-(async function () {
-	try {
-		const files = await readdir('./roll/');
-		for (const file of files) {
-			const name = path.basename(file, '.js');
-			if ((name !== 'index' && name !== 'demo') && file.endsWith('.js')) {
-				rollModules.set(name.toLowerCase(), {
-					name,
-					path: path.join(__dirname, '../roll/', file)
-				});
-			}
-		}
-	} catch (error) {
-		console.error('[Analytics] Error initializing roll modules:', error);
+for (const file of fs.readdirSync(rollDirectory)) {
+	const name = path.basename(file, '.js');
+	if (name !== 'index' && name !== 'demo' && file.endsWith('.js')) {
+		rollModules.set(name.toLowerCase(), { name, path: path.join(rollDirectory, file) });
 	}
-}());
+}
+if (rollModules.size === 0) throw new Error('[Analytics] No roll modules found');
 
 // Lazy loading function for roll modules
 function getRollModule(moduleName) {

@@ -384,14 +384,29 @@ async function parseInput(params = {}, options = {}) {
 	 * Main-thread analytics (needs live Discord client / Message).
 	 * Not covered by .root restart standby — Gateway process must restart for these code paths.
 	 */
-	const runMainThreadLocal = async ({ skipExp = false } = {}) => analytics.parseInput({
+	const runMainThreadLocal = async ({ skipExp = false, inputStr = remoteParams.inputStr } = {}) => analytics.parseInput({
 		...remoteParams,
+		inputStr,
 		discordClient: params.discordClient,
 		discordMessage: params.discordMessage,
 		t: params.t,
 		// Worker may already have awarded EXP / mutated; never double-award on fallback.
 		skipExp: skipExp || Boolean(remoteParams.skipExp) || Boolean(params.skipExp),
 	});
+
+	// A parent mutation may have completed on either Worker. Only execute its pending child.
+	const finishNeedsLocal = async result => {
+		const nested = result.nestedNeedsLocal && result.nestedInputStr;
+		if (result.nestedNeedsLocal && !nested) return remoteOnlySilentFailResult();
+		try {
+			const local = await runMainThreadLocal({ skipExp: true, inputStr: nested || remoteParams.inputStr });
+			return mergeNeedsLocalResult(local, result, nested);
+		} catch (error) {
+			if (!nested) throw error;
+			console.warn('[Gateway] nested command failed, parent will not be replayed');
+			return mergeNeedsLocalResult({}, result, true);
+		}
+	};
 
 	const deferBeforeExecution = async error => {
 		const deferred = await tryDeferBusy({
@@ -416,7 +431,7 @@ async function parseInput(params = {}, options = {}) {
 						botname: params.botname,
 						moduleName: httpLocal.moduleName || moduleName,
 					});
-					return runMainThreadLocal({ skipExp: true });
+					return finishNeedsLocal(httpLocal);
 				}
 				logLocalFallback('workerErrorLocalHttp', {
 					botname: params.botname,
@@ -455,6 +470,7 @@ async function parseInput(params = {}, options = {}) {
 					skipExp: false,
 				}, parseHttpOptions);
 				if (httpLocal?.needsLocal) {
+					if (httpLocal.nestedNeedsLocal) return mergeNeedsLocalResult({}, httpLocal, true);
 					const deferred = await tryDeferBusy({
 						reason: 'needsLocal',
 						params: remoteParams,
@@ -498,21 +514,11 @@ async function parseInput(params = {}, options = {}) {
 					botname: params.botname,
 					moduleName: result.moduleName || moduleName,
 				});
-				// Nested characterReRoll/cmd already mutated parent on Worker — only re-run nested input.
-				// Always main-thread: needs live discordClient / Message (not hot-reloadable via local HTTP).
-				const nestedOnly = result.nestedNeedsLocal && result.nestedInputStr;
-				const local = await analytics.parseInput({
-					...remoteParams,
-					...(nestedOnly ? { inputStr: result.nestedInputStr } : {}),
-					discordClient: params.discordClient,
-					discordMessage: params.discordMessage,
-					t: params.t,
-					skipExp: true,
-				});
-				const merged = mergeNeedsLocalResult(local, result, nestedOnly);
+				const merged = await finishNeedsLocal(result);
 				invalidateCachesAfterRemote(moduleName, merged, remoteParams);
 				return keepProof ? { ...merged, _rollWorker: false } : merged;
 			}
+			if (result.nestedNeedsLocal) return mergeNeedsLocalResult({}, result, true);
 			const deferred = await tryDeferBusy({
 				reason: 'needsLocal',
 				params: remoteParams,
@@ -670,6 +676,12 @@ function mergeNeedsLocalResult(local, workerResult, nestedOnly) {
 
 function invalidateCachesAfterRemote(moduleName, result, params = {}) {
 	const name = moduleName || result?._rollWorkerModule;
+	const change = result?.localeChanged;
+	if (change && ((change.scope === 'user' && change.scopeId === params.userid)
+		|| (change.scope === 'group' && change.scopeId === params.groupid))) {
+		i18n.clearLocaleCache(change.scope, change.scopeId);
+		delete result.localeChanged;
+	}
 	if (name === 'z_DDR_darkRollingToGM') {
 		try {
 			require('./dark-rolling').invalidateCache();
@@ -729,7 +741,7 @@ async function enrichParamsForRemote(params, moduleName) {
 		if (params.avatarUrl) return params;
 		if (!params.discordClient) return params;
 		try {
-			const { getAvatar } = require('../../roll/token.js');
+			const { getAvatar } = require('./discord-avatar');
 			if (typeof getAvatar !== 'function') return params;
 			const avatarUrl = await getAvatar(params.discordMessage, params.discordClient);
 			if (!avatarUrl) return params;

@@ -6,6 +6,7 @@ const { spawn } = require('node:child_process');
 const express = require('express');
 const { RateLimiterMemory } = require('rate-limiter-flexible');
 const analytics = require('../analytics');
+const { createWorkerDrain } = require('./drain');
 const buildInfo = require('../runtime/build-info');
 const { createParseReceipts, receiptKey, ReceiptCapacityError } = require('./parse-receipts');
 const { isRemoteAllowed } = require('./route-table');
@@ -50,9 +51,8 @@ function isLoopbackRemoteAddress(addr) {
  * @param {{ drainMs: number, httpServer?: import('node:http').Server | null }} ctx
  */
 function defaultPerformAdminReload(ctx = {}) {
-	const drainMs = Number(ctx.drainMs) || 0;
 	const httpServer = ctx.httpServer || null;
-	setTimeout(() => {
+	setImmediate(() => {
 		let finished = false;
 		const startSuccessor = () => {
 			if (finished) return;
@@ -83,7 +83,7 @@ function defaultPerformAdminReload(ctx = {}) {
 			return;
 		}
 		startSuccessor();
-	}, drainMs).unref?.();
+	});
 }
 
 function getJsonBodyLimit() {
@@ -109,6 +109,25 @@ function getRateLimitConfig() {
 function createRollWorkerApp(options = {}) {
 	const app = express();
 	const receipts = createParseReceipts(options.receiptCapacity);
+	const drain = createWorkerDrain();
+	const performShutdown = options.performShutdown || (() => {
+		// eslint-disable-next-line n/no-process-exit
+		process.exit(0);
+	});
+	const signalTimeout = Number.parseInt(process.env.ROLL_WORKER_DRAIN_MS, 10);
+	app.locals.shutdown = () => drain.stop(Number.isFinite(signalTimeout)
+		? Math.max(0, Math.min(signalTimeout, 30_000)) : 10_000, performShutdown);
+
+	function admit(route, payload, res) {
+		const complete = drain.enter(res);
+		if (complete) return complete;
+		if (receipts.has(receiptKey(route, payload))) {
+			res.status(409).json({ error: 'Request already accepted, outcome unknown' });
+		} else {
+			res.status(503).json({ code: 'WORKER_DRAINING', started: false });
+		}
+		return null;
+	}
 	const jsonLimit = options.jsonLimit || getJsonBodyLimit();
 
 	const expectedToken = (process.env.ROLL_WORKER_TOKEN || '').trim();
@@ -196,7 +215,8 @@ function createRollWorkerApp(options = {}) {
 	app.get('/health', (req, res) => {
 		// Probes always get ok+role. Counters/uptime require Bearer when token is configured (L6).
 		const base = {
-			ok: true,
+			ok: !drain.stopping,
+			draining: drain.stopping,
 			role: 'roll-worker',
 			auth: expectedToken ? 'required' : (allowNoToken ? 'disabled' : 'token-required'),
 		};
@@ -216,6 +236,7 @@ function createRollWorkerApp(options = {}) {
 		return res.json({
 			...base,
 			uptime: process.uptime(),
+			inFlight: drain.active,
 			parseCount: stats.parseCount,
 			characterActionCount: stats.characterActionCount,
 			needsLocalCount: stats.needsLocalCount,
@@ -249,6 +270,7 @@ function createRollWorkerApp(options = {}) {
 	app.use(express.json({ limit: jsonLimit }));
 
 	app.post('/v1/parse', async (req, res) => {
+		let complete;
 		try {
 			if (await rejectIfRateLimited(req, res)) return;
 			const rawParams = req.body || {};
@@ -259,6 +281,8 @@ function createRollWorkerApp(options = {}) {
 				return res.status(401).json({ error: `Unauthorized: ${auth.error}` });
 			}
 			const params = stripGatewayAuth(rawParams);
+			complete = admit('parse', params, res);
+			if (!complete) return;
 			noteGatewayPeer(req, 'POST /v1/parse', { botname: params.botname });
 			const mainMsg = typeof params.inputStr === 'string'
 				? params.inputStr.replaceAll(/^\s/g, '').match(/\S+/ig)
@@ -307,10 +331,13 @@ function createRollWorkerApp(options = {}) {
 				error: error?.message || 'parse failed',
 				...(error instanceof ReceiptCapacityError && { code: 'WORKER_RECEIPTS_FULL' }),
 			});
+		} finally {
+			complete?.();
 		}
 	});
 
 	app.post('/v1/character-action', async (req, res) => {
+		let complete;
 		try {
 			if (await rejectIfRateLimited(req, res)) return;
 			const rawBody = req.body || {};
@@ -321,6 +348,8 @@ function createRollWorkerApp(options = {}) {
 				return res.status(401).json({ error: `Unauthorized: ${auth.error}` });
 			}
 			const body = stripGatewayAuth(rawBody);
+			complete = admit('character-action', body, res);
+			if (!complete) return;
 			noteGatewayPeer(req, 'POST /v1/character-action', {
 				botname: body.botname || 'WWW',
 			});
@@ -344,6 +373,8 @@ function createRollWorkerApp(options = {}) {
 				error: error?.message || 'character-action failed',
 				...(error instanceof ReceiptCapacityError && { code: 'WORKER_RECEIPTS_FULL' }),
 			});
+		} finally {
+			complete?.();
 		}
 	});
 
@@ -351,7 +382,6 @@ function createRollWorkerApp(options = {}) {
 	 * Phase A/B: drain + exit so process manager / Gateway supervisor can respawn.
 	 * Bearer required (middleware). Callers must be loopback only.
 	 */
-	let shuttingDown = false;
 	app.post('/v1/admin/shutdown', (req, res) => {
 		const remote = req.ip || req.socket?.remoteAddress || '';
 		if (!isLoopbackRemoteAddress(remote)) {
@@ -359,20 +389,16 @@ function createRollWorkerApp(options = {}) {
 				error: 'Forbidden: /v1/admin/shutdown is loopback-only',
 			});
 		}
-		if (shuttingDown) {
+		if (drain.stopping) {
 			return res.json({ ok: true, shuttingDown: true, pid: process.pid, already: true });
 		}
 		const rawDrain = Number.parseInt(String(req.body?.drainMs ?? '500'), 10);
 		const drainMs = Number.isFinite(rawDrain)
-			? Math.min(Math.max(rawDrain, 0), 10_000)
+			? Math.min(Math.max(rawDrain, 0), 30_000)
 			: 500;
-		shuttingDown = true;
 		console.warn(`[RollWorker] admin shutdown requested | drainMs=${drainMs} | pid=${process.pid}`);
 		res.json({ ok: true, shuttingDown: true, pid: process.pid, drainMs });
-		setTimeout(() => {
-			// eslint-disable-next-line n/no-process-exit
-			process.exit(0);
-		}, drainMs).unref?.();
+		drain.stop(drainMs, () => setImmediate(performShutdown));
 		return;
 	});
 
@@ -380,7 +406,6 @@ function createRollWorkerApp(options = {}) {
 	 * True reload: drain, close listener, spawn successor Worker, exit.
 	 * Unlike shutdown, a new process binds the same port without PM2.
 	 */
-	let reloading = false;
 	app.post('/v1/admin/reload', (req, res) => {
 		const remote = req.ip || req.socket?.remoteAddress || '';
 		if (!isLoopbackRemoteAddress(remote)) {
@@ -388,7 +413,7 @@ function createRollWorkerApp(options = {}) {
 				error: 'Forbidden: /v1/admin/reload is loopback-only',
 			});
 		}
-		if (shuttingDown || reloading) {
+		if (drain.stopping) {
 			return res.json({
 				ok: true,
 				reloading: true,
@@ -398,9 +423,8 @@ function createRollWorkerApp(options = {}) {
 		}
 		const rawDrain = Number.parseInt(String(req.body?.drainMs ?? '500'), 10);
 		const drainMs = Number.isFinite(rawDrain)
-			? Math.min(Math.max(rawDrain, 0), 10_000)
+			? Math.min(Math.max(rawDrain, 0), 30_000)
 			: 500;
-		reloading = true;
 		console.warn(`[RollWorker] admin reload requested | drainMs=${drainMs} | pid=${process.pid}`);
 		res.json({
 			ok: true,
@@ -409,10 +433,10 @@ function createRollWorkerApp(options = {}) {
 			drainMs,
 			mode: 'self-restart',
 		});
-		performAdminReload({
+		drain.stop(drainMs, () => performAdminReload({
 			drainMs,
 			httpServer: app.locals.httpServer || null,
-		});
+		}));
 		return;
 	});
 

@@ -105,7 +105,7 @@ class Pokemon {
 
     static init(link) {
         let data = [];
-        for (const file of require('fs').readdirSync('./assets/pokemon/')) {
+        for (const file of require('fs').readdirSync(require('node:path').join(__dirname, '../assets/pokemon'))) {
             if (/\.js$/.test(file) && new RegExp('^' + link, 'i').test(file)) {
                 let importData = require('../assets/pokemon/' + file);
                 data = [...data, ...importData.Pokedex]
@@ -374,7 +374,7 @@ class Moves {
 
     static init(link) {
         let data = [];
-        for (const file of require('fs').readdirSync('./assets/pokemon/')) {
+        for (const file of require('fs').readdirSync(require('node:path').join(__dirname, '../assets/pokemon'))) {
             if (/\.js$/.test(file) && new RegExp('^' + link, 'i').test(file)) {
                 let importData = require('../assets/pokemon/' + file);
                 data = [...data, ...importData.MoveList]

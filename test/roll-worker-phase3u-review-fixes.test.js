@@ -314,10 +314,19 @@ describe('Phase 3u SSRF allowlist', () => {
 		const httpCdn = await assertSafeDiscordFetchUrl('http://cdn.discordapp.com/a.png');
 		const metadata = await assertSafeDiscordFetchUrl('https://169.254.169.254/latest/meta-data/');
 		const evil = await assertSafeDiscordFetchUrl('https://evil.example/a.csv');
-		const okCsv = await assertSafeDiscordFetchUrl('https://cdn.discordapp.com/attachments/1/2/a.csv');
+		// Test both resolver outcomes without depending on CI DNS or local DNS filtering.
+		const lookup = jest.spyOn(require('node:dns').promises, 'lookup');
+		const url = 'https://cdn.discordapp.com/attachments/1/2/a.csv';
+		try {
+			lookup.mockResolvedValueOnce([{ address: '1.1.1.1', family: 4 }]);
+			expect(await assertSafeDiscordFetchUrl(url)).toMatchObject({ ok: true });
+			lookup.mockResolvedValueOnce([{ address: '127.0.0.1', family: 4 }]);
+			expect(await assertSafeDiscordFetchUrl(url)).toMatchObject({ ok: false });
+		} finally {
+			lookup.mockRestore();
+		}
 		expect(httpCdn.ok).toBe(false);
 		expect(metadata.ok).toBe(false);
 		expect(evil.ok).toBe(false);
-		expect(okCsv.ok).toBe(true);
 	});
 });

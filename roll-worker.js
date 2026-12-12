@@ -20,7 +20,7 @@ if (process.env.mongoURL) {
 	require('./modules/runtime/schedule');
 }
 
-startRollWorkerServer();
+const { app } = startRollWorkerServer();
 
-process.on('SIGTERM', () => process.exit(0));
-process.on('SIGINT', () => process.exit(0));
+process.on('SIGTERM', app.locals.shutdown);
+process.on('SIGINT', app.locals.shutdown);

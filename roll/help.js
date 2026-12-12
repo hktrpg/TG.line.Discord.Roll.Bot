@@ -11,7 +11,7 @@ const Dice = [],
 	link = [];
 const start = async () => {
 	try {
-		const commandFiles = fs.readdirSync('./roll/').filter(file => file.endsWith('.js'));
+		const commandFiles = fs.readdirSync(__dirname).filter(file => file.endsWith('.js'));
 		for (const file of commandFiles) {
 			const tryFile = require(`../roll/${file}`);
 			if (tryFile.gameType && tryFile.gameType()) {

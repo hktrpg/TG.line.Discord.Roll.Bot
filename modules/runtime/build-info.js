@@ -103,7 +103,12 @@ function readShaFromFs() {
 	try {
 		const head = fs.readFileSync(path.join(gitDir, 'HEAD'), 'utf8').trim();
 		if (head.startsWith('ref: ')) {
-			return readRefSha(gitDir, head.slice(5).trim());
+			const ref = head.slice(5).trim();
+			// Linked worktrees keep HEAD locally and branch refs in the common Git directory.
+			const commonFile = path.join(gitDir, 'commondir');
+			const refsDir = fs.existsSync(commonFile)
+				? path.resolve(gitDir, fs.readFileSync(commonFile, 'utf8').trim()) : gitDir;
+			return readRefSha(refsDir, ref);
 		}
 		if (/^[0-9a-f]{7,40}$/i.test(head)) return head;
 	} catch {

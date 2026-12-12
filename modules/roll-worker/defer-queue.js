@@ -122,7 +122,8 @@ function cloneReplyTarget(replyTarget, userid) {
 function isWorkerAdmissionError(error) {
 	const { status, body } = error || {};
 	return (status === 429 && (body?.code === 'WORKER_RATE_LIMITED' || body?.error === 'Too Many Requests'))
-		|| (status === 503 && body?.code === 'WORKER_RECEIPTS_FULL');
+		|| (status === 503 && body?.code === 'WORKER_RECEIPTS_FULL')
+		|| (status === 503 && body?.code === 'WORKER_DRAINING' && body.started === false);
 }
 
 function isTransportSafeError(error) {
@@ -322,6 +323,11 @@ async function tryDrain(options = {}) {
 		const candidates = queue.filter(job => job.result || (job.jobType === 'characterAction' ? hasCharacterReplay : hasParseReplay));
 		for (const job of candidates.slice(0, batch)) {
 			if (!queue.includes(job)) continue; // May have expired or been evicted while sending another reply.
+			if (!job.result && job.expiresAt <= Date.now()) {
+				queue.splice(queue.indexOf(job), 1);
+				await notifyDroppedJob(job, 'expire');
+				continue;
+			}
 			activeJob = job;
 			let delivered = false;
 			try {

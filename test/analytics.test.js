@@ -40,11 +40,21 @@ jest.mock('../modules/chat/logs', () => {
 const analytics = require('../modules/analytics.js');
 
 describe('Analytics Module Tests', () => {
-    // roll module index is filled by an async readdir on load
-    beforeAll(async () => {
-        for (let i = 0; i < 50; i++) {
-            if (analytics.findRollModuleName(['.lang']) === 'lang') return;
-            await new Promise((r) => setTimeout(r, 50));
+    test('registry is ready for the first synchronous match', () => {
+        expect(analytics.findRollModuleName(['.lang'])).toBe('lang');
+    });
+
+    test('registry fails closed when the module directory cannot be read', () => {
+        const fs = require('node:fs');
+        const original = fs.readdirSync;
+        const spy = jest.spyOn(fs, 'readdirSync').mockImplementation((dir, ...args) => {
+            if (dir === require('node:path').resolve(__dirname, '../roll')) throw new Error('fixture directory unavailable');
+            return original(dir, ...args);
+        });
+        try {
+            expect(() => jest.isolateModules(() => require('../modules/analytics'))).toThrow('fixture directory unavailable');
+        } finally {
+            spy.mockRestore();
         }
     });
 

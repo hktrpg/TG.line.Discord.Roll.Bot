@@ -238,6 +238,53 @@ async function init() {
     return initPromise;
 }
 
+// Optional for replica sets. Standalone deployments still invalidate the calling
+// gateway from the Worker reply without opening another MongoDB connection.
+let localeStream;
+let retryWatchAfter = 0;
+let cacheVersion = 0;
+function ensureLocaleWatch(model) {
+    if (process.env.MONGODB_LOCALE_WATCH !== 'true' || localeStream || Date.now() < retryWatchAfter) return;
+    const db = model.db;
+    if (db?.readyState !== 1) return;
+    try {
+        const stream = db.collection(model.collection.name).watch([], { fullDocument: 'updateLookup' });
+        localeStream = stream;
+        // A cold pool may delay opening the cursor until after a write. Discard
+        // reads taken before the initial resume token, including still-pending reads.
+        stream.once('resumeTokenChanged', () => {
+            if (stream !== localeStream) return;
+            cacheVersion++;
+            localeCache.flushAll();
+        });
+        const reset = () => {
+            if (stream !== localeStream) return;
+            localeStream = null;
+            cacheVersion++;
+            localeCache.flushAll();
+            retryWatchAfter = Date.now() + 30_000;
+            stream.close().catch(() => {});
+        };
+        stream.on('change', change => {
+            const record = change.fullDocument;
+            if (record?.scope && record.scopeId) {
+                clearLocaleCache(record.scope, record.scopeId);
+            } else {
+                cacheVersion++;
+                localeCache.flushAll();
+            }
+        });
+        stream.on('close', reset);
+        stream.on('error', () => {
+            console.warn('[i18n] Locale change stream unavailable, using cache TTL');
+            reset();
+        });
+    } catch {
+        retryWatchAfter = Date.now() + 30_000;
+        console.warn('[i18n] Locale change stream unavailable, using cache TTL');
+    }
+}
+
 function getCacheKey(scope, scopeId) {
     return `${scope}:${scopeId}`;
 }
@@ -280,9 +327,11 @@ async function resolveLocale({
             return DEFAULT_LOCALE;
         }
 
+        ensureLocaleWatch(schema.botLocale);
+        const version = cacheVersion;
         const record = await schema.botLocale.findOne({ scope, scopeId }).lean();
         const locale = record?.locale ? normalizeLocale(record.locale) : DEFAULT_LOCALE;
-        localeCache.set(cacheKey, locale);
+        if (version === cacheVersion) localeCache.set(cacheKey, locale);
         return locale;
     } catch (error) {
         console.error('[i18n] resolveLocale error:', error.message);
@@ -316,13 +365,15 @@ async function findStoredLocale({ scope, scopeId }) {
             return null;
         }
 
+        ensureLocaleWatch(schema.botLocale);
+        const version = cacheVersion;
         const record = await schema.botLocale.findOne({ scope, scopeId }).lean();
         if (record?.locale) {
             const locale = normalizeLocale(record.locale);
-            localeCache.set(cacheKey, locale);
+            if (version === cacheVersion) localeCache.set(cacheKey, locale);
             return locale;
         }
-        localeCache.set(cacheKey, STORED_MISSING);
+        if (version === cacheVersion) localeCache.set(cacheKey, STORED_MISSING);
         return null;
     } catch (error) {
         console.error('[i18n] findStoredLocale error:', error.message);
@@ -354,8 +405,7 @@ async function setLocale({ scope, scopeId, locale }) {
             { upsert: true, returnDocument: 'after' }
         );
 
-        localeCache.del(getCacheKey(scope, scopeId));
-        localeCache.del(getStoredCacheKey(scope, scopeId));
+        clearLocaleCache(scope, scopeId);
         return { ok: true, locale: normalized };
     } catch (error) {
         console.error('[i18n] setLocale error:', error.message);
@@ -510,6 +560,7 @@ function enrichOptionLocalizations(commandName, option, optionsPath) {
 }
 
 function clearLocaleCache(scope, scopeId) {
+    cacheVersion++;
     localeCache.del(getCacheKey(scope, scopeId));
     localeCache.del(getStoredCacheKey(scope, scopeId));
 }

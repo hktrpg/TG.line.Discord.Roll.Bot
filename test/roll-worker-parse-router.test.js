@@ -28,6 +28,7 @@ jest.mock('../modules/i18n/i18n.js', () => {
 	return {
 		DEFAULT_LOCALE,
 		init: jest.fn(async () => {}),
+		clearLocaleCache: jest.fn(),
 		createTranslator: jest.fn(() => (key) => {
 			if (key === 'common.errors.system_busy') {
 				return 'SYSTEM_BUSY_I18N';
@@ -58,6 +59,32 @@ describe('roll-worker parse-router', () => {
 		} else {
 			process.env.ROLL_WORKER_URL = originalEnv;
 		}
+	});
+
+
+	it.each(['group', 'user'])('invalidates a remote %s locale immediately without exposing metadata', async scope => {
+		client.isEnabled.mockReturnValue(true);
+		analytics.findRollModuleName.mockReturnValue('lang');
+		client.parse.mockResolvedValueOnce({ text: 'saved', localeChanged: { scope, scopeId: 'target', locale: 'en' } });
+		const result = await parseRouter.parseInput({
+			botname: 'Telegram', inputStr: '.lang en', userid: 'target',
+			groupid: scope === 'group' ? 'target' : null,
+		});
+		expect(require('../modules/i18n/i18n').clearLocaleCache).toHaveBeenCalledWith(scope, 'target');
+		expect(result).toEqual({ text: 'saved' });
+	});
+
+	it('never resubmits the parent when the local child fails', async () => {
+		client.isEnabled.mockReturnValue(true);
+		analytics.findRollModuleName.mockReturnValue('z_character');
+		client.parse.mockResolvedValueOnce({
+			needsLocal: true, nestedNeedsLocal: true, nestedInputStr: '.token', parentResult: { text: 'saved' },
+		});
+		analytics.parseInput.mockRejectedValueOnce(Object.assign(new Error('connect failed'), { code: 'ECONNREFUSED' }));
+		const result = await parseRouter.parseInput({ inputStr: '.ch atk', botname: 'Telegram' });
+		expect(result.text).toBe('saved');
+		expect(analytics.parseInput).toHaveBeenCalledTimes(1);
+		expect(client.parseLocal).not.toHaveBeenCalled();
 	});
 
 	it('uses local analytics when worker URL is unset', async () => {
@@ -381,5 +408,25 @@ describe('roll-worker parse-router', () => {
 			expect(result._rollLocalWorker).toBeUndefined();
 			expect(result.text).toBe('local-ok');
 		});
+	});
+
+	it.each(['primary', 'standby'])('%s finishes only the nested command and retains worker metadata', async (route) => {
+		client.isEnabled.mockReturnValue(true);
+		client.isLocalEnabled.mockReturnValue(true);
+		const response = {
+			needsLocal: true, nestedNeedsLocal: true, nestedInputStr: '.token',
+			parentResult: { text: 'parent' }, LevelUp: 'level', statue: 'star',
+		};
+		if (route === 'primary') client.parse.mockResolvedValueOnce(response);
+		else {
+			client.parse.mockRejectedValueOnce(Object.assign(new Error('connect'), { code: 'ECONNREFUSED' }));
+			client.parseLocal.mockResolvedValueOnce(response);
+		}
+		analytics.parseInput.mockResolvedValueOnce({ text: '' });
+		const result = await parseRouter.parseInput({ inputStr: '.ch atk', botname: 'Telegram' });
+		expect(analytics.parseInput).toHaveBeenCalledTimes(1);
+		expect(analytics.parseInput).toHaveBeenCalledWith(expect.objectContaining({ inputStr: '.token', skipExp: true }));
+		expect(result).toMatchObject({ text: 'parent', LevelUp: 'level', statue: 'star' });
+		client.isLocalEnabled.mockReturnValue(false);
 	});
 });

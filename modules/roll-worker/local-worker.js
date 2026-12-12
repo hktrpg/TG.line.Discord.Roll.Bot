@@ -204,7 +204,7 @@ async function waitUntilUnhealthy(url, timeoutMs = 10_000) {
 	while (Date.now() - start < timeoutMs) {
 		try {
 			const body = await client.healthAt(url);
-			if (!body?.ok) return true;
+			if (!body?.ok && !body?.draining) return true;
 		} catch {
 			return true;
 		}
@@ -608,7 +608,7 @@ async function reloadLocal({ drainMs = getDrainMs() } = {}) {
 					console.warn('[Standby] supervised shutdown:', error?.message || error);
 				}
 			}
-			await waitUntilUnhealthy(targetUrl, Math.min(drainMs + 3000, 10_000));
+			await waitUntilUnhealthy(targetUrl, Math.min(drainMs + 3000, 33_000));
 			await stopSupervisedChild();
 			const port = getSpawnPort();
 			const token = ensureSharedToken();
@@ -641,7 +641,7 @@ async function reloadLocal({ drainMs = getDrainMs() } = {}) {
 			};
 		}
 
-		const down = await waitUntilUnhealthy(targetUrl, Math.min(drainMs + 5000, 15_000));
+		const down = await waitUntilUnhealthy(targetUrl, Math.min(drainMs + 5000, 35_000));
 		if (!down) {
 			return {
 				ok: false,
@@ -706,7 +706,7 @@ async function reloadRemote({ drainMs = getDrainMs() } = {}) {
 			};
 		}
 
-		const down = await waitUntilUnhealthy(url, Math.min(drainMs + 5000, 15_000));
+		const down = await waitUntilUnhealthy(url, Math.min(drainMs + 5000, 35_000));
 		if (!down) {
 			return {
 				ok: false,
@@ -768,7 +768,7 @@ async function stopStandby({ drainMs = getDrainMs() } = {}) {
 					console.warn('[Standby] stop shutdown:', error?.message || error);
 				}
 			}
-			await waitUntilUnhealthy(targetUrl, Math.min(drainMs + 3000, 10_000));
+			await waitUntilUnhealthy(targetUrl, Math.min(drainMs + 3000, 33_000));
 			await stopSupervisedChild();
 			return {
 				ok: true,
@@ -792,7 +792,7 @@ async function stopStandby({ drainMs = getDrainMs() } = {}) {
 		} catch (error) {
 			console.warn('[Standby] stop shutdown:', error?.message || error);
 		}
-		await waitUntilUnhealthy(targetUrl, Math.min(drainMs + 5000, 15_000));
+		await waitUntilUnhealthy(targetUrl, Math.min(drainMs + 5000, 35_000));
 		return {
 			ok: true,
 			mode: 'stopped',
@@ -822,7 +822,7 @@ async function stopPrimary({ drainMs = getDrainMs() } = {}) {
 					console.warn('[Primary] stop shutdown:', error?.message || error);
 				}
 			}
-			await waitUntilUnhealthy(url, Math.min(drainMs + 3000, 10_000));
+			await waitUntilUnhealthy(url, Math.min(drainMs + 3000, 33_000));
 			await stopPrimarySupervisedChild();
 			return {
 				ok: true,
@@ -846,7 +846,7 @@ async function stopPrimary({ drainMs = getDrainMs() } = {}) {
 		} catch (error) {
 			console.warn('[Primary] stop shutdown:', error?.message || error);
 		}
-		await waitUntilUnhealthy(url, Math.min(drainMs + 5000, 15_000));
+		await waitUntilUnhealthy(url, Math.min(drainMs + 5000, 35_000));
 		return {
 			ok: true,
 			mode: 'stopped',

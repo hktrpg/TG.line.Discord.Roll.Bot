@@ -141,6 +141,7 @@ async function handleLangCommand(params) {
         return rply;
     }
 
+    rply.localeChanged = { scope, scopeId, locale: result.locale };
     rply.text = isDm
         ? t('lang.set_success_user', { locale: targetLocale })
         : t('lang.set_success_guild', { locale: targetLocale });

@@ -46,7 +46,7 @@ function createParseReceipts(capacity = 4096) {
             entry.expires = Date.now() + ttl;
         }
     }
-    return { execute, stats: () => ({ capacity, used: entries.size, rejected }) };
+    return { execute, has: key => entries.has(key), stats: () => ({ capacity, used: entries.size, rejected }) };
 }
 
 function receiptKey(route, params) {

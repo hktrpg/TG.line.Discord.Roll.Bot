@@ -24,13 +24,13 @@ const FUNCTION_LIMIT = (process.env.DEBUG) ? [99, 99, 99, 99, 99, 99, 99, 99] : 
  * 
  */
 const fs = require('fs').promises;
-const { localReply, withReply } = require('../modules/roll-worker/export-replies');
 const stream = require('stream');
 const { promisify } = require('util');
 const pipeline = promisify(stream.pipeline);
 const { createWriteStream } = require('fs');
 const { PermissionFlagsBits, SlashCommandBuilder } = require('discord.js');
 const moment = require('moment-timezone');
+const { localReply, withReply } = require('../modules/roll-worker/export-replies');
 const { secureRandomString } = require('../utils/secure-id');
 const { hasExportHistoryMessages } = require('../modules/roll-worker/export-history');
 const {

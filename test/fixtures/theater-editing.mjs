@@ -140,42 +140,44 @@ assert.ok(isSceneImage(layer('raster', { asset: id, sceneImage: true })));
 assert.ok(!isSceneImage(layer('raster', { asset: id })));
 assert.ok(!isSceneImage(die));
 
-const { raiseAtPoint } = await import('../../views/scripts/theater/layer-tools.mjs');
-const hits = { indices: [1, 0], title: false };
-const stack = [layer('background'), layer('portrait'), layer('note', { locked: true }), layer('dialogue')];
-const moves = [];
-const editor = {
-    busy: () => false,
-    layers: () => stack,
-    layersAt: () => hits,
-    reorder: (from, to) => moves.push([from, to]),
-};
-const primary = { button: 0 };
-raiseAtPoint(editor, primary);
-raiseAtPoint(editor, { button: 2 });
-raiseAtPoint({ ...editor, busy: () => true }, primary);
-hits.title = true;
-raiseAtPoint(editor, primary);
-hits.title = false;
-for (const indices of [[], [0], [2, 1], [3, 1]]) {
-    hits.indices = indices;
+{
+    const { raiseAtPoint } = await import('../../views/scripts/theater/layer-tools.mjs');
+    const hits = { indices: [1, 0], title: false };
+    const stack = [layer('background'), layer('portrait'), layer('note', { locked: true }), layer('dialogue')];
+    const moves = [];
+    const editor = {
+        busy: () => false,
+        layers: () => stack,
+        layersAt: () => hits,
+        reorder: (from, to) => moves.push([from, to]),
+    };
+    const primary = { button: 0 };
     raiseAtPoint(editor, primary);
-}
-assert.deepEqual(moves, [[1, 3]], 'Only raise the foremost editable object at the pointer.');
+    raiseAtPoint(editor, { button: 2 });
+    raiseAtPoint({ ...editor, busy: () => true }, primary);
+    hits.title = true;
+    raiseAtPoint(editor, primary);
+    hits.title = false;
+    for (const indices of [[], [0], [2, 1], [3, 1]]) {
+        hits.indices = indices;
+        raiseAtPoint(editor, primary);
+    }
+    assert.deepEqual(moves, [[1, 3]], 'Only raise the foremost editable object at the pointer.');
 
-hits.indices = [1, 0];
-const actions = [];
-const multiEditor = {
-    ...editor,
-    picking: () => false,
-    selection: () => ({ indices: [1], active: 1 }),
-    reorder: (action) => actions.push(action),
-};
-raiseAtPoint(multiEditor, primary);
-raiseAtPoint(multiEditor, { ...primary, shiftKey: true });
-raiseAtPoint({ ...multiEditor, picking: () => true }, primary);
-raiseAtPoint({ ...multiEditor, selection: () => ({ indices: [0, 1], active: 1 }) }, primary);
-assert.deepEqual(actions, ['front']);
+    hits.indices = [1, 0];
+    const actions = [];
+    const multiEditor = {
+        ...editor,
+        picking: () => false,
+        selection: () => ({ indices: [1], active: 1 }),
+        reorder: (action) => actions.push(action),
+    };
+    raiseAtPoint(multiEditor, primary);
+    raiseAtPoint(multiEditor, { ...primary, shiftKey: true });
+    raiseAtPoint({ ...multiEditor, picking: () => true }, primary);
+    raiseAtPoint({ ...multiEditor, selection: () => ({ indices: [0, 1], active: 1 }) }, primary);
+    assert.deepEqual(actions, ['front']);
+}
 
 const { cornerScale } = await import('../../views/scripts/theater/transform.mjs');
 const { hkCommand, publicRoll, recallResult } = await import('../../views/scripts/theater/roll.mjs');

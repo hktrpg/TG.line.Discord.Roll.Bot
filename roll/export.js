@@ -486,7 +486,7 @@ const rollDiceCommand = async function ({
             }
             const originalCount = M?.sum_messages?.length;
             M = filterHistory(M, words);
-            if (originalCount && !M.sum_messages.length) {
+            if (originalCount > 0 && M.sum_messages.length === 0) {
                 rply.text = translate('export.excluded_all');
                 return rply;
             }
@@ -670,7 +670,7 @@ const rollDiceCommand = async function ({
             }
             const originalCount = M?.sum_messages?.length;
             M = filterHistory(M, words);
-            if (originalCount && !M.sum_messages.length) {
+            if (originalCount > 0 && M.sum_messages.length === 0) {
                 rply.text = translate('export.excluded_all');
                 return rply;
             }

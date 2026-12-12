@@ -9,7 +9,7 @@ function exclusions(input) {
 }
 
 function filterHistory(history, words) {
-    if (!words.length || !history?.sum_messages) return history;
+    if (words.length === 0 || !history?.sum_messages) return history;
     function matches(row) {
         const content = [row.contact, ...(row.embeds || []).map(item =>
             typeof item === 'string' ? item : JSON.stringify(item))].join('\n').toLowerCase();

@@ -698,12 +698,12 @@ const link = process.env.WEB_LINK;
 const mongo = process.env.mongoURL;
 const darkRolling = process.env.mongoURL ? require('../roll-worker/dark-rolling') : null;
 const EXPUP = require('../chat/level').EXPUP || function () { };
-const { deliverLevelUp } = require('./level-channel');
 const courtMessage = require('../chat/logs').courtMessage || function () { };
 
 const newMessage = require('../chat/message');
 const healthMonitor = require('../runtime/health-monitor');
 const timerManager = require('../runtime/timer-manager');
+const { deliverLevelUp } = require('./level-channel');
 const chatroomRuntime = require('./chatroom-runtime').createChatroomRuntime(client, {
 	isCommand: text => Boolean(exports.analytics.findRollList(text.match(MESSAGE_SPLITOR) || []))
 });

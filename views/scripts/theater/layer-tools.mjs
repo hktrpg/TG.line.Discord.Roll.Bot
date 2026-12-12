@@ -9,6 +9,17 @@ import { diceFlags, diceOnly } from './roll.mjs';
 
 export const blendNames = ['正常', '色彩增值', '濾色', '覆蓋', '柔光', '差值'];
 
+export function raiseAtPoint(editor, event) {
+    if (event.button !== 0 || editor.busy()) return;
+    const { title, indices } = editor.layersAt(event);
+    const index = indices[0];
+    const list = editor.layers();
+    const layer = list[index];
+    // A double click on empty scenery must not cover the actors with the backdrop.
+    if (title || !layer || layer.locked || layer.kind === 'background' || index === list.length - 1) return;
+    editor.reorder(index, list.length - 1);
+}
+
 export function initLayerTools(editor) {
     const { chosen, layers, select, current, point, edit, stop } = editor;
     const stage = $('stage');
@@ -201,6 +212,9 @@ export function initLayerTools(editor) {
     });
     document.querySelector('.pagehead').addEventListener('contextmenu', (event) => open(event));
     $('showDesk').addEventListener('contextmenu', stageMenu);
+    stage.addEventListener('dblclick', (event) => {
+        if (!selection.active && !transform.active) raiseAtPoint(editor, event);
+    });
     const skip = (e) =>
         e.defaultPrevented ||
         e.isComposing ||

@@ -2973,7 +2973,7 @@
   },
   "export": {
     "game_name": "【Discord Channel Export】",
-    "help": "【📑 Chat Export】(beta)\n╭────── 📤 Formats ──────\n│ .discord html\n│ 　• Web export with analytics\n│ 　• AES-encrypted payload\n│\n│ .discord txt\n│ 　• Plain text with timestamps\n│\n│ .discord txt -withouttime\n│ 　• Plain text without timestamps\n│\n├────── ⚙️ Requirements ──────\n│ Permissions:\n│ 　• Manage Channel or Administrator\n│ 　• Bot needs Read Message History\n│\n│ 📨 Delivery:\n│ 　• Log sent via DM\n│\n├────── ⚠️ Limits ──────\n│ Free users:\n│ 　• Once per 120 min per server\n│ 　• Once per week per account\n│\n│ Patreon subscribers:\n│ 　• 20+ exports per week\n│ 　• 1-minute cooldown\n│\n├────── 📌 Notes ──────\n│ • Logs are processed on our server\n│ • Use with care if privacy matters\n│ • Beta group-log export feature\n╰──────────────",
+    "help": "【📑 Chat Export】(beta)\n╭────── 📤 Formats ──────\n│ .discord html\n│ 　• Web export with analytics\n│ 　• AES-encrypted payload\n│\n│ .discord txt\n│ 　• Plain text with timestamps\n│\n│ .discord txt -withouttime\n│ 　• Plain text without timestamps\n│\n├────── ⚙️ Requirements ──────\n│ Permissions:\n│ 　• Manage Channel or Administrator\n│ 　• Bot needs Read Message History\n│\n│ 📨 Delivery:\n│ 　• Log sent via DM\n│\n├────── ⚠️ Limits ──────\n│ Free users:\n│ 　• Once per 120 min per server\n│ 　• Once per week per account\n│\n│ Patreon subscribers:\n│ 　• 20+ exports per week\n│ 　• 1-minute cooldown\n│\n├────── 📌 Notes ──────\n│ • Logs are processed on our server\n│ • Use with care if privacy matters\n│ • Beta group-log export feature\n╰──────────────\n.discord txt --exclude OOC|aside (also html, put last, case insensitive)",
     "channel_only": "Channel feature only — use in a server channel.",
     "bot_no_permission": "HKTRPG lacks Read Message History permission for this channel.",
     "user_no_permission": "You need Manage Channel or Administrator permission.",
@@ -2989,6 +2989,8 @@
     "system_message": "System message",
     "system_message_type": "System message Type: {{type}}",
     "message_type": "Message Type: {{type}}",
+    "exclusion_usage": "Put --exclude OOC|aside last. Use 1–10 terms of 1–80 characters.",
+    "excluded_all": "No messages remain after filtering.",
     "reply_quote": "> Reply {{username}}: {{preview}}\n\n",
     "html_title_channel": "{{channelName}} chat log analytics",
     "time_days": "{{n}}d ",

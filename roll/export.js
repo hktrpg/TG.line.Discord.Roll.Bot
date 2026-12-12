@@ -121,6 +121,12 @@ const rollDiceCommand = async function ({
     };
     const limitMatch = inputStr.match(/--limit\s+(\d+)/);
     const messageLimit = limitMatch ? Number.parseInt(limitMatch[1], 10) : null;
+    const { exclusions, filterHistory } = require('../modules/roll-worker/export-exclusions');
+    const words = exclusions(inputStr);
+    if (!words) {
+        rply.text = translate('export.exclusion_usage');
+        return rply;
+    }
     let C, M;
     let data = "";
     let totalSize = 0;
@@ -478,6 +484,12 @@ const rollDiceCommand = async function ({
                     discordMessage.guild.members.cache.map(member => member) : [];
                 M = await lots_of_messages_getter_HTML(C, demoMode, members, messageLimit);
             }
+            const originalCount = M?.sum_messages?.length;
+            M = filterHistory(M, words);
+            if (originalCount && !M.sum_messages.length) {
+                rply.text = translate('export.excluded_all');
+                return rply;
+            }
             if (!M || !M.sum_messages || M.sum_messages.length === 0) {
                 rply.text = translate('export.read_failed');
                 return rply;
@@ -656,6 +668,12 @@ const rollDiceCommand = async function ({
                     discordMessage.guild.members.cache.map(member => member) : [];
                 M = await lots_of_messages_getter_TXT(C, demoMode, members, messageLimit);
             }
+            const originalCount = M?.sum_messages?.length;
+            M = filterHistory(M, words);
+            if (originalCount && !M.sum_messages.length) {
+                rply.text = translate('export.excluded_all');
+                return rply;
+            }
             if (!M || !M.sum_messages || M.sum_messages.length === 0) {
                 rply.text = translate('export.read_failed');
                 return rply;
@@ -787,6 +805,8 @@ const discordCommand = [
                         { name: 'TXT格式(含時間戳記)', value: 'txt' },
                         { name: 'TXT格式(不含時間戳記)', value: 'txt -withouttime' }
                     ))
+            .addStringOption(option => option.setName('exclude')
+                .setDescription('排除包含關鍵字的訊息，以 | 分隔，最多十個'))
             .addIntegerOption(option =>
                 option.setName('limit')
                 .setDescription('要匯出的最新訊息數量(預設為全部)')
@@ -798,6 +818,8 @@ const discordCommand = [
             if (messageLimit) {
                 commandStr += ` --limit ${messageLimit}`;
             }
+            const exclude = interaction.options.getString('exclude');
+            if (exclude) commandStr += ' --exclude ' + exclude;
             // Instead of returning a command string, we'll use the interaction object
             // and make sure to store it in discordMessage for later use
             return {

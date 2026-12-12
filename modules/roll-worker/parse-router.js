@@ -6,6 +6,7 @@ const i18n = require('../i18n/i18n.js');
 const client = require('./client');
 const { isRemoteAllowed } = require('./route-table');
 const deferQueue = require('./defer-queue');
+const metrics = require('./route-metrics');
 
 const SYSTEM_BUSY_KEY = 'common.errors.system_busy';
 
@@ -52,6 +53,7 @@ function ensureDeferReplayHook() {
 		const allowLocalFallback = DEFER_LOCAL_REPLAY_REASONS.has(job.reason);
 		const result = await parseInput(job.params || {}, {
 			deferredReplay: true,
+			queueMs: Date.now() - job.enqueuedAt,
 			allowLocalFallback,
 			replyTarget: job.replyTarget,
 			keepProof: false,
@@ -297,6 +299,12 @@ function stripWorkerProof(result) {
  * @param {number} [options.timeoutMs] - optional per-call Worker HTTP timeout override
  */
 async function parseInput(params = {}, options = {}) {
+	const timing = { mode: 'embedded', queueMs: options.queueMs };
+	if (!metrics.enabled()) return routeInput(params, options, timing);
+	return metrics.measure(timing, () => routeInput(params, options, timing));
+}
+
+async function routeInput(params, options, timing) {
 	// Ensure auto primary/local Workers are up before first route decision.
 	if (process.env.ROLL_WORKER_MODE !== 'true') {
 		await ensureWorkersReady(console);
@@ -327,8 +335,16 @@ async function parseInput(params = {}, options = {}) {
 		params = { ...params, workerRequestId: (deferredReplay && params.workerRequestId) || randomUUID() };
 	}
 
+	timing.command = moduleName;
+	if (moduleName && metrics.enabled()) {
+		timing.requestId = metrics.traceId(mutates ? params.workerRequestId : deferredReplay && params.workerTraceId);
+		params = { ...params, workerTraceId: timing.requestId };
+	}
+
 	if (!client.isEnabled()) {
 		if (remoteOnly) {
+			timing.mode = 'blocked';
+			timing.reason = 'remoteOnlyMisconfig';
 			console.error('[Gateway] ROLL_WORKER_REMOTE_ONLY requires ROLL_WORKER_URL');
 			const deferred = await tryDeferBusy({
 				reason: 'remoteOnlyMisconfig',
@@ -359,6 +375,8 @@ async function parseInput(params = {}, options = {}) {
 				invalidateCachesAfterRemote(moduleName, local, params);
 				return keepProof ? { ...local, _rollWorker: false, _rollWorkerModule: moduleName } : local;
 			}
+			timing.mode = 'blocked';
+			timing.reason = 'remoteOnlyBlockedLocal';
 			logLocalFallback('remoteOnlyBlockedLocal', {
 				botname: params.botname,
 				moduleName,
@@ -394,6 +412,7 @@ async function parseInput(params = {}, options = {}) {
 	});
 
 	const deferBeforeExecution = async error => {
+		timing.reason = deferQueue.isWorkerAdmissionError(error) ? 'admission' : 'transport';
 		const deferred = await tryDeferBusy({
 			reason: 'transport', params: remoteParams, replyTarget, moduleName, alreadyQueued: deferredReplay,
 		});
@@ -407,11 +426,14 @@ async function parseInput(params = {}, options = {}) {
 			&& typeof client.parseLocal === 'function'
 			&& !getLifecycleFlags().isStandbyStopped()) {
 			try {
+				timing.mode = 'standby';
 				const httpLocal = await client.parseLocal({
 					...remoteParams,
 					skipExp: skip,
 				}, parseHttpOptions);
 				if (httpLocal?.needsLocal) {
+					timing.mode = 'embedded';
+					timing.reason = 'standbyNeedsLocal';
 					logLocalFallback('localHttpNeedsLocal', {
 						botname: params.botname,
 						moduleName: httpLocal.moduleName || moduleName,
@@ -429,11 +451,15 @@ async function parseInput(params = {}, options = {}) {
 				logLocalFallback('localHttpError', { botname: params.botname, moduleName, error: error?.message || String(error) });
 			}
 		}
+		if (timing.mode === 'standby') timing.reason = 'standbyError';
+		timing.mode = 'embedded';
 		return runMainThreadLocal({ skipExp: skip });
 	};
 
 	// Operator stop Primary: still try Standby → Embedded (or Standby-only under REMOTE_ONLY).
 	if (getLifecycleFlags().isPrimaryStopped()) {
+		timing.reason = 'primaryStopped';
+		timing.mode = 'blocked';
 		logLocalFallback('primaryStopped', {
 			botname: params.botname,
 			moduleName,
@@ -450,11 +476,13 @@ async function parseInput(params = {}, options = {}) {
 			&& typeof client.parseLocal === 'function'
 			&& !getLifecycleFlags().isStandbyStopped()) {
 			try {
+				timing.mode = 'standby';
 				const httpLocal = await client.parseLocal({
 					...remoteParams,
 					skipExp: false,
 				}, parseHttpOptions);
 				if (httpLocal?.needsLocal) {
+					timing.reason = 'standbyNeedsLocal';
 					const deferred = await tryDeferBusy({
 						reason: 'needsLocal',
 						params: remoteParams,
@@ -491,8 +519,11 @@ async function parseInput(params = {}, options = {}) {
 	}
 
 	try {
+		timing.mode = 'primary';
 		const result = await client.parse(remoteParams, parseHttpOptions);
 		if (result?.needsLocal) {
+			timing.reason = 'needsLocal';
+			if (allowLocalFallback) timing.mode = 'embedded';
 			if (allowLocalFallback) {
 				logLocalFallback('needsLocal', {
 					botname: params.botname,
@@ -531,6 +562,7 @@ async function parseInput(params = {}, options = {}) {
 	} catch (error) {
 		if (deferQueue.isWorkerAdmissionError(error)) return deferBeforeExecution(error);
 		const preflight = deferQueue.isPreFlightConnectError(error);
+		timing.reason = deferQueue.isTransportSafeError(error) ? 'transport' : 'workerError';
 		if (mutates && !(preflight && allowLocalFallback && !remoteOnly)) {
 			if (preflight) return deferBeforeExecution(error);
 			// Fail-closed: do NOT local-replay (log must not say fallback→local).

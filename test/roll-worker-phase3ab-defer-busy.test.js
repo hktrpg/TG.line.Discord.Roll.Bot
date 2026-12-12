@@ -48,6 +48,7 @@ describe('Phase 3ab REMOTE_ONLY defer-busy', () => {
 		'ROLL_WORKER_DEFER_BUSY',
 		'ROLL_WORKER_DEFER_MAX',
 		'ROLL_WORKER_DEFER_PER_USER',
+		'ROLL_WORKER_METRICS',
 	];
 	const prev = {};
 
@@ -75,6 +76,30 @@ describe('Phase 3ab REMOTE_ONLY defer-busy', () => {
 			if (prev[key] === undefined) delete process.env[key];
 			else process.env[key] = prev[key];
 		}
+	});
+
+	it('keeps one trace ID through a deferred parse and records queue time separately', async () => {
+		const metrics = require('../modules/roll-worker/route-metrics');
+		process.env.ROLL_WORKER_METRICS = 'true';
+		client.parse.mockRejectedValueOnce(new Error('connect ECONNREFUSED 127.0.0.1:1'))
+			.mockResolvedValueOnce({ text: 'done', type: 'text' });
+		const deliver = jest.fn();
+		deferQueue.registerDeliverer('Telegram', deliver);
+		const initial = await parseRouter.parseInput({
+			inputStr: '1d20 secret-label', botname: 'Telegram', userid: 'secret-user'
+		}, { replyTarget: { botname: 'Telegram', chatId: 'secret-room', userid: 'secret-user' } });
+		expect(initial.deferred).toBe(true);
+		await deferQueue.tryDrain();
+		expect(deliver).toHaveBeenCalledTimes(1);
+		const [waiting, replay] = metrics.recent().slice(-2);
+		expect(waiting.mode).toBe('deferred');
+		expect(waiting.queueMs).toBeNull();
+		expect(replay.mode).toBe('primary');
+		expect(replay.queueMs).toBeGreaterThanOrEqual(0);
+		expect(replay.requestId).toBe(waiting.requestId);
+		expect(client.parse.mock.calls[1][0].workerTraceId).toBe(waiting.requestId);
+		expect(client.parse.mock.calls[1][0].workerRequestId).toBeUndefined();
+		expect(JSON.stringify(metrics.recent())).not.toContain('secret-');
 	});
 
 	it('transport failure -> deferred (no system_busy text, no local)', async () => {

@@ -6,6 +6,7 @@ const { spawn } = require('node:child_process');
 const express = require('express');
 const { RateLimiterMemory } = require('rate-limiter-flexible');
 const analytics = require('../analytics');
+const metrics = require('./route-metrics');
 const buildInfo = require('../runtime/build-info');
 const { createParseReceipts, receiptKey, ReceiptCapacityError } = require('./parse-receipts');
 const { isRemoteAllowed } = require('./route-table');
@@ -274,12 +275,14 @@ function createRollWorkerApp(options = {}) {
 			}
 
 			const key = receiptKey('parse', params);
-			const result = await receipts.execute(key, () => analytics.parseInput({
+			const result = await receipts.execute(key, () => metrics.measure({
+				command: moduleName, mode: 'worker', requestId: params.workerTraceId || params.workerRequestId
+			}, () => analytics.parseInput({
 				...params,
 				discordClient: null,
 				discordMessage: null,
 				t: undefined,
-			}));
+			})));
 
 			if (result?.needsLocal) {
 				stats.needsLocalCount += 1;

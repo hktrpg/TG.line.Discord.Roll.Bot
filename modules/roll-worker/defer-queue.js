@@ -171,6 +171,7 @@ function isDeferrableReason(reason) {
 function leanParseParams(params = {}) {
 	return {
 		...(params.workerRequestId && { workerRequestId: params.workerRequestId }),
+		...(params.workerTraceId && { workerTraceId: params.workerTraceId }),
 		inputStr: params.inputStr || '',
 		groupid: params.groupid || null,
 		userid: params.userid || null,

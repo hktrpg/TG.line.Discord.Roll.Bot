@@ -195,6 +195,23 @@ describe('roll-worker HTTP server', () => {
 		expect(runCharacterAction.mock.calls.length - before).toBe(1);
 	});
 
+	it('links HTTP trace to worker execution without adding it to replies', async () => {
+		const saved = process.env.ROLL_WORKER_METRICS;
+		process.env.ROLL_WORKER_METRICS = 'true';
+		try {
+			const metrics = require('../modules/roll-worker/route-metrics');
+			const id = metrics.traceId();
+			const res = await httpJson(port, 'POST', '/v1/parse', {
+				inputStr: '1d20', botname: 'Telegram', workerTraceId: id
+			});
+			expect(metrics.recent().at(-1)).toMatchObject({ command: '0-advroll', mode: 'worker', requestId: id });
+			expect(JSON.stringify(res)).not.toContain(id);
+		} finally {
+			if (saved === undefined) delete process.env.ROLL_WORKER_METRICS;
+			else process.env.ROLL_WORKER_METRICS = saved;
+		}
+	});
+
 	it('POST /v1/parse returns analytics result with proof marker', async () => {
 		const res = await httpJson(port, 'POST', '/v1/parse', {
 			inputStr: '1d3',

@@ -60,6 +60,22 @@ function buildCardDemoData(tr) {
     };
 }
 
+// Create fresh objects for each selection so editing a sample cannot change its template.
+function systemCardExamples() {
+    const build = (id, name, stats, rolls) => ({
+        _id: '_demo_' + id, id: '_test_', name, image: '', public: false,
+        state: Object.entries(stats).map(([key, value]) => ({ name: key, itemA: String(value), itemB: '' })),
+        roll: Object.entries(rolls).map(([key, itemA]) => ({ name: key, itemA })),
+        notes: [], characterDetails: []
+    });
+    return [
+        build('5e', 'D&D5e-Mira', { HP: 12, AC: 15, DEX: 3, WIS: 2, PB: 2 },
+            { Initiative: '1d20+{DEX}', Perception: '1d20+{WIS}+{PB}', Stealth: '1d20+{DEX}+{PB}' }),
+        build('fate', 'Fate-Rin', { FatePoints: 3, Notice: 2, Lore: 4, Rapport: 3 },
+            { Observe: '.4df+{Notice}', Recall: '.4df+{Lore}', Persuade: '.4df+{Rapport}' })
+    ];
+}
+
 class CardManager {
     constructor() {
         this.card = null;
@@ -1072,7 +1088,7 @@ class CardManager {
                         }
                         // 避免與伺服器回傳同 _id 重覆
                         const filteredBase = base.filter(x => x && x._id !== this.testItem._id);
-                        return [this.testItem, ...filteredBase];
+                        return [this.testItem, ...systemCardExamples(), ...filteredBase];
                     },
                     filteredList() {
                         const source = this.listWithTest;
@@ -1114,6 +1130,11 @@ class CardManager {
                     nextPage() { if (this.page < this.totalPages) this.page++; },
                     getTheSelectedOneByItem(item) {
                         if (cardManager.card && item) {
+                            const sample = systemCardExamples().find(example => example._id === item._id);
+                            if (sample) {
+                                item = sample;
+                                cardManager.card.characterDetails = [];
+                            }
                             // 清除之前的原始數據，避免不同卡片的數據混合
                             cardManager.card.originalData = null;
                             cardManager.card.editModeBackup = null;
@@ -1131,7 +1152,7 @@ class CardManager {
                             // 記下本機最後選用的角色卡（依用戶分隔）
                             try {
                                 const userKey = (localStorage.getItem('userName') || 'default');
-                                localStorage.setItem(`lastSelectedCardId:${userKey}`, item._id);
+                                if (!sample) localStorage.setItem(`lastSelectedCardId:${userKey}`, item._id);
                                 // 若為公開頁面，同步記錄公開卡片選擇供自動載入
                                 if (cardManager.card && cardManager.card.isPublic) {
                                     localStorage.setItem('lastSelectedPublicCardId', item._id);
@@ -1173,6 +1194,7 @@ if (typeof window !== 'undefined') {
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         buildCardDemoData,
+        systemCardExamples,
         CardManager
     };
 }

@@ -598,6 +598,11 @@ const discordCommand = [
 ];
 
 module.exports = {
+	storedSanCheck(value, formula, botname, translate) {
+		const check = new SanCheck(['.sc', String(value), formula], botname, translate);
+		const text = check.run();
+		return { text, roll: check.rollDice, after: check.updatedSan };
+	},
 	rollDiceCommand,
 	initialize,
 	getHelpMessage,
@@ -1902,6 +1907,7 @@ class SanCheck {
 		}
 		if (this.rollFail) {
 			let updatedSan = Math.max(this.currentSan - this.lossSan.rollFumbleLoss, 0);
+			this.updatedSan = updatedSan;
 			return t('coc.sc_header', { san: this.currentSan, roll: this.rollDice, outcome: t('coc.outcome_fumble') })
 				+ t('coc.sc_fumble_loss', { formula: this.rollFail, loss: this.lossSan.rollFumbleLoss, san: updatedSan })
 				.replace('是NaN點', t('coc.sc_calc_error'));
@@ -1915,6 +1921,7 @@ class SanCheck {
 		}
 		if (this.lossSan) {
 			let updatedSan = Math.max(this.currentSan - this.lossSan.rollSuccessLoss, 0);
+			this.updatedSan = updatedSan;
 			return t('coc.sc_header', { san: this.currentSan, roll: this.rollDice, outcome: t('coc.sc_outcome_success') })
 				+ t('coc.sc_success_loss', { formula: this.rollSuccess, loss: this.lossSan.rollSuccessLoss, san: updatedSan })
 				.replace('是NaN點', t('coc.sc_calc_error'));
@@ -1930,6 +1937,7 @@ class SanCheck {
 		}
 		if (this.lossSan) {
 			let updatedSan = Math.max(this.currentSan - this.lossSan.rollFailLoss, 0);
+			this.updatedSan = updatedSan;
 			return t('coc.sc_header', { san: this.currentSan, roll: this.rollDice, outcome: t('coc.sc_outcome_fail') })
 				+ t('coc.sc_fail_loss', { formula: this.rollFail, loss: this.lossSan.rollFailLoss, san: updatedSan })
 				.replace('是NaN點', t('coc.sc_calc_error'));

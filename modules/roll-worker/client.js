@@ -149,6 +149,7 @@ function toSerializableContext(params = {}) {
 		attachmentsMeta: Array.isArray(params.attachmentsMeta) ? params.attachmentsMeta : null,
 		replyAttachmentsMeta: Array.isArray(params.replyAttachmentsMeta) ? params.replyAttachmentsMeta : null,
 		replyContent: params.replyContent || null,
+		...(params.sanityReplyId != null && { sanityReplyId: params.sanityReplyId }),
 		storyAttachmentMeta: params.storyAttachmentMeta || null,
 		storyGroupNamesMeta: params.storyGroupNamesMeta || null,
 		forwardSourceMeta: params.forwardSourceMeta || null,

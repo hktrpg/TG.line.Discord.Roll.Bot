@@ -44,6 +44,26 @@ const parseRouter = require('../modules/roll-worker/parse-router');
 describe('roll-worker parse-router', () => {
 	const originalEnv = process.env.ROLL_WORKER_URL;
 
+    it('prefetches only the same-channel SAN lookup and prevents replay after worker errors', async () => {
+        analytics.findRollModuleName.mockReturnValue('sanity');
+        client.isEnabled.mockReturnValue(true);
+        client.parse.mockResolvedValue({ text: 'ok' });
+        const fetchReference = jest.fn().mockResolvedValue({
+            author: { id: 'player' }, channelId: 'c', guildId: 'g', id: 'reply'
+        });
+        const params = {
+            inputStr: '.san show', botname: 'Discord', userid: 'viewer', groupid: 'g', channelid: 'c',
+            discordMessage: { guildId: 'g', channelId: 'c', reference: { channelId: 'c', messageId: 'reply' }, fetchReference }
+        };
+        await parseRouter.parseInput(params);
+        expect(client.parse.mock.calls[0][0].sanityReplyId).toBe('player');
+        params.discordMessage.reference.channelId = 'other';
+        await parseRouter.parseInput(params);
+        expect(fetchReference).toHaveBeenCalledTimes(1);
+        expect(client.parse.mock.calls[1][0].sanityReplyId).toBe('');
+        expect(parseRouter.shouldSkipLocalFallbackOnWorkerError('sanity', ['.san', '0/1d6'])).toBe(true);
+    });
+
 	beforeEach(() => {
 		jest.clearAllMocks();
 		delete process.env.ROLL_WORKER_URL;

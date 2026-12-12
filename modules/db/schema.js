@@ -25,6 +25,8 @@ if (process.env.mongoURL) {
         blockfunction: Array
     }));
 
+    models.sanityRecord = require('./sanity-model').createSanityModel(mongoose.connection);
+
     // Random answer related schemas
     models.randomAns = mongoose.model('randomAns', new Schema({
         groupid: { type: String, index: true },

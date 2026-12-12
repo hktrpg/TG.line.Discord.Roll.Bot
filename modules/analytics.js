@@ -79,6 +79,7 @@ class RollContext {
 		this.attachmentsMeta = Array.isArray(params.attachmentsMeta) ? params.attachmentsMeta : null;
 		this.replyAttachmentsMeta = Array.isArray(params.replyAttachmentsMeta) ? params.replyAttachmentsMeta : null;
 		this.replyContent = params.replyContent || null;
+		this.sanityReplyId = params.sanityReplyId;
 		this.storyAttachmentMeta = params.storyAttachmentMeta || null;
 		this.storyGroupNamesMeta = params.storyGroupNamesMeta || null;
 		this.forwardSourceMeta = params.forwardSourceMeta || null;
@@ -119,6 +120,7 @@ class RollContext {
 			attachmentsMeta: this.attachmentsMeta,
 			replyAttachmentsMeta: this.replyAttachmentsMeta,
 			replyContent: this.replyContent,
+			...(this.sanityReplyId != null && { sanityReplyId: this.sanityReplyId }),
 			storyAttachmentMeta: this.storyAttachmentMeta,
 			storyGroupNamesMeta: this.storyGroupNamesMeta,
 			forwardSourceMeta: this.forwardSourceMeta,

@@ -184,6 +184,7 @@ function leanParseParams(params = {}) {
 		tgDisplayname: params.tgDisplayname || '',
 		locale: params.locale || null,
 		channelType: params.channelType ?? null,
+		...(params.sanityReplyId != null && { sanityReplyId: params.sanityReplyId }),
 		skipExp: Boolean(params.skipExp),
 	};
 }

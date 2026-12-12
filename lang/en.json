@@ -3059,6 +3059,19 @@
     "mod_result": " {{mod}} = {{final}}",
     "input_error": ".4df input error\n{{error}}"
   },
+  "sanity": {
+    "game_name": "【Stored SAN checks】.san",
+    "help": ".san set 65 Mira stores a group score (0–100, name optional). .san setChannel 60 overrides it in this channel.\n.san 0/1d6 or .san 1/1d3+1 uses .sc rules and keeps 20 checks. Each loss accepts a constant or 1–20 dice of 2–100 sides with an optional integer modifier.\n.san +3 or .san -2 adjusts your score. Group members can use .san show Mira or reply to the player on Discord. Use .san show for yourself.",
+    "group_only": "Use this in a group.",
+    "offline": "Could not confirm storage. Check .san show later.",
+    "group": "Group",
+    "channel": "Channel",
+    "missing": "No SAN record. Check the name or use .san set.",
+    "ambiguous": "Multiple records share that name. Reply to the player on Discord with .san show.",
+    "range": "SAN must stay between 0 and 100.",
+    "invalid": "Invalid loss. SAN unchanged.",
+    "conflict": "SAN changed concurrently. This result was not saved. Check .san show first."
+  },
   "wod": {
     "game_name": "【World of Darkness】.xWDy",
     "help": "【🌑 World of Darkness】\n╭────── 🎲 Format ──────\n│ • .[dice]Wd[reroll][+bonus successes]\n│ • Optional label after a space\n│\n├────── 🎯 Rules ──────\n│ • 8–10 = success\n│ • 10 explodes (roll again)\n│ • Reroll threshold is adjustable\n│ • Optional flat bonus successes\n│\n├────── 📊 Parameters ──────\n│ [dice]:\n│ 　• Number of d10s\n│ 　• Range 1–100\n│\n│ [reroll]:\n│ 　• Minimum value that explodes\n│ 　• Default 10\n│ 　• Range 8–10\n│\n│ [bonus]:\n│ 　• Flat success modifier\n│ 　• Can be positive or negative\n│\n├────── 📝 Examples ──────\n│ • .3wd8\n│ 　- Roll 3d10\n│ 　- Success on 8+\n│ 　- Explode on 10\n│\n│ • .15wd9+2\n│ 　- Roll 15d10\n│ 　- Success on 9+\n│ 　- Explode on 10\n│ 　- +2 successes\n╰──────────────",

@@ -322,6 +322,19 @@ async function parseInput(params = {}, options = {}) {
 		? analytics.findRollModuleName(mainMsg)
 		: null;
 
+	if (moduleName === 'sanity' && params.botname === 'Discord' && /^show$/i.test(mainMsg?.[1])
+		&& !mainMsg[2] && params.discordMessage?.reference?.messageId) {
+		const message = params.discordMessage;
+		let sanityReplyId = '';
+		try {
+			if (message.reference.channelId === message.channelId && message.guildId === params.groupid) {
+				const original = await message.fetchReference();
+				if (original.channelId === message.channelId && original.guildId === message.guildId &&
+					original.id === message.reference.messageId) sanityReplyId = original.author.id;
+			}
+		} catch { /* deleted or unreadable reply target */ }
+		params = { ...params, sanityReplyId };
+	}
 	const mutates = shouldSkipLocalFallbackOnWorkerError(moduleName, mainMsg, params);
 	if (mutates) {
 		params = { ...params, workerRequestId: (deferredReplay && params.workerRequestId) || randomUUID() };
@@ -614,6 +627,7 @@ const FAIL_CLOSED_ON_WORKER_ERROR = new Set([
 	'z_role',
 	'z_async_test',
 	'z_bcdice',
+	'sanity',
 ]);
 
 function shouldSkipLocalFallbackOnWorkerError(moduleName, mainMsg, params = {}) {

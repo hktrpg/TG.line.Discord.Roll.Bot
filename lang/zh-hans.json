@@ -235,8 +235,9 @@
     ]
   },
   "token": {
+    "invalid_size": "字体大小须为 12 至 96 的整数，例如 --size 48,32。",
     "game_name": "【制作Token】.token .token2 .token3 .tokenupload",
-    "help": "【🎭Token制作系统】\n╭────── 🖼️基本功能 ──────\n│ 制作指令:\n│ 　• .token  - 方形相片风格\n│ 　• .token2 - 透明底圆形\n│ 　• .token3 - 彩色边框圆形\n│\n├────── 🎨Token生成 ──────\n│ 图片来源:\n│ 　• 回覆含图片的讯息\n│ 　• 直接传送图片\n│ 　• 无图片时使用个人头像\n│\n│ 文字设定:\n│ 　• 可输入两行自订文字\n│\n├────── 🌈特殊功能 ──────\n│ Token3边框颜色:\n│ 　• 自动采用Discord昵称色彩\n│ 　• 可指定特定颜色\n│\n├────── 📤图片上传 ──────\n│ • .tokenupload\n│ 　- 将图片上传至imgur\n│ 　- 自动产生分享连结\n│\n├────── 📝使用范例 ──────\n│ 基本制作:\n│ 上传或回覆图片并输入\n│ 　.token\n│ 　Sad\n│ 　HKTRPG\n│\n│ 图片上传:\n│ 　.tokenupload\n│ 　[回覆图片或直接传送]\n╰──────────────",
+    "help": "【🎭Token制作系统】\n╭────── 🖼️基本功能 ──────\n│ 制作指令:\n│ 　• .token  - 方形相片风格\n│ 　• .token2 - 透明底圆形\n│ 　• .token3 - 彩色边框圆形\n│\n├────── 🎨Token生成 ──────\n│ 图片来源:\n│ 　• 回覆含图片的讯息\n│ 　• 直接传送图片\n│ 　• 无图片时使用个人头像\n│\n│ 文字设定:\n│ 　• 可输入两行自订文字\n│\n├────── 🌈特殊功能 ──────\n│ Token3边框颜色:\n│ 　• 自动采用Discord昵称色彩\n│ 　• 可指定特定颜色\n│\n├────── 📤图片上传 ──────\n│ • .tokenupload\n│ 　- 将图片上传至imgur\n│ 　- 自动产生分享连结\n│\n├────── 📝使用范例 ──────\n│ 基本制作:\n│ 上传或回覆图片并输入\n│ 　.token\n│ 　Sad\n│ 　HKTRPG\n│\n│ 图片上传:\n│ 　.tokenupload\n│ 　[回覆图片或直接传送]\n╰──────────────\n可在 .token、.token2、.token3 后加 --size 48,32 指定两行字体大小（12 至 96 px）。只填一个数字会应用至两行。",
     "discord_only": "此功能只能在Discord中使用",
     "make_fail_with_help": "制作失败，可能出现某些错误。 \n\n{{help}}",
     "no_reply_image_with_help": "没有找到reply 的图示, 请再次检查 \n\n{{help}}",

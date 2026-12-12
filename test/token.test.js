@@ -13,6 +13,7 @@ jest.mock('discord.js', () => ({
     setName: jest.fn().mockReturnThis(),
     setDescription: jest.fn().mockReturnThis(),
     addStringOption: jest.fn().mockReturnThis(),
+    addIntegerOption: jest.fn().mockReturnThis(),
     addAttachmentOption: jest.fn().mockReturnThis()
   }))
 }));

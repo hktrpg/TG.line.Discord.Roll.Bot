@@ -227,8 +227,9 @@
     ]
   },
   "token": {
+    "invalid_size": "Enter a font size from 12 to 96 pixels, e.g. --size 48,32.",
     "game_name": "【Token Maker】.token .token2 .token3 .tokenupload",
-    "help": "【🎭 Token Maker】\n╭────── 🖼️ Commands ──────\n│ • .token  — square polaroid style\n│ • .token2 — circle, transparent background\n│ • .token3 — circle with colored border\n│\n├────── 🎨 Image source ──────\n│ • Reply to a message with an image\n│ • Send an image directly\n│ • Uses your avatar if no image\n│\n│ Text:\n│ • Up to two custom text lines\n│\n├────── 🌈 Token3 border ──────\n│ • Uses Discord nickname color pattern\n│\n├────── 📤 Upload ──────\n│ • .tokenupload — upload to imgur\n│   and get a share link\n│\n├────── 📝 Examples ──────\n│ Send or reply with an image:\n│ 　.token\n│ 　Sad\n│ 　HKTRPG\n│\n│ Upload:\n│ 　.tokenupload\n│ 　(reply with image or attach)\n╰──────────────",
+    "help": "【🎭 Token Maker】\n╭────── 🖼️ Commands ──────\n│ • .token  — square polaroid style\n│ • .token2 — circle, transparent background\n│ • .token3 — circle with colored border\n│\n├────── 🎨 Image source ──────\n│ • Reply to a message with an image\n│ • Send an image directly\n│ • Uses your avatar if no image\n│\n│ Text:\n│ • Up to two custom text lines\n│\n├────── 🌈 Token3 border ──────\n│ • Uses Discord nickname color pattern\n│\n├────── 📤 Upload ──────\n│ • .tokenupload — upload to imgur\n│   and get a share link\n│\n├────── 📝 Examples ──────\n│ Send or reply with an image:\n│ 　.token\n│ 　Sad\n│ 　HKTRPG\n│\n│ Upload:\n│ 　.tokenupload\n│ 　(reply with image or attach)\n╰──────────────\nAdd --size 48,32 after .token, .token2 or .token3 to size the two lines in pixels (12–96). One value sets both lines.",
     "discord_only": "This feature is only available on Discord.",
     "make_fail_with_help": "Failed to create token. Something may have gone wrong.\n\n{{help}}",
     "no_reply_image_with_help": "No image found in the reply. Please check again.\n\n{{help}}",

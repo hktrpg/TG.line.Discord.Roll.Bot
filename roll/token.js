@@ -157,7 +157,8 @@ const uploadImage = async (discordMessage, discordClient, translate, avatarUrl =
 const circleTokernMaker = async (discordMessage, inputStr, mainMsg, discordClient, translate, i18nParams = {}, avatarUrl = null) => {
     let rply = { text: '', sendImage: '' };
     try {
-        const text = await getName(discordMessage, inputStr, mainMsg)
+        const text = await getName(discordMessage, inputStr);
+        if (!text) return { text: translate('token.invalid_size'), sendImage: '' };
         const avatar = await getAvatar(discordMessage, discordClient, avatarUrl)
         if (!avatar) {
             rply.text = noReplyImageWithHelp(translate, i18nParams);
@@ -173,7 +174,7 @@ const circleTokernMaker = async (discordMessage, inputStr, mainMsg, discordClien
 
         const token = await tokernMaker2(response, name);
         const circleToken = await maskImage(token, './assets/token/tokenCircleMask.png');
-        let newImage = await addTextOnImage2(circleToken, text.text, text.secondLine, name)
+        let newImage = await addTextOnImage2(circleToken, text.text, text.secondLine, name, text.fontSizes)
         if (!newImage) {
             rply.text = failWithHelp(translate, i18nParams)
             return rply;
@@ -189,7 +190,8 @@ const circleTokernMaker = async (discordMessage, inputStr, mainMsg, discordClien
 const circleTokernMaker3 = async (discordMessage, inputStr, mainMsg, discordClient, displaynameDiscord, translate, i18nParams = {}, avatarUrl = null) => {
     let rply = { text: '', sendImage: '' };
     try {
-        const text = await getName(discordMessage, inputStr, mainMsg)
+        const text = await getName(discordMessage, inputStr);
+        if (!text) return { text: translate('token.invalid_size'), sendImage: '' };
         const avatar = await getAvatar(discordMessage, discordClient, avatarUrl)
         if (!avatar) {
             rply.text = noReplyImageWithHelp(translate, i18nParams);
@@ -220,7 +222,7 @@ const circleTokernMaker3 = async (discordMessage, inputStr, mainMsg, discordClie
                     { input: circleToken, top: 0, left: 0 },
                 ])
             .toBuffer()
-        let newImage = await addTextOnImage2(circleToken2, text.text, text.secondLine, name)
+        let newImage = await addTextOnImage2(circleToken2, text.text, text.secondLine, name, text.fontSizes)
         if (!newImage) {
             rply.text = failWithHelp(translate, i18nParams)
             return rply;
@@ -245,7 +247,8 @@ async function maskImage(path, maskPath) {
 const polaroidTokernMaker = async (discordMessage, inputStr, mainMsg, discordClient, translate = getT({}), i18nParams = {}, avatarUrl = null) => {
     let rply = { text: '', sendImage: '' };
     try {
-        const text = await getName(discordMessage, inputStr, mainMsg)
+        const text = await getName(discordMessage, inputStr);
+        if (!text) return { text: translate('token.invalid_size'), sendImage: '' };
         const avatar = await getAvatar(discordMessage, discordClient, avatarUrl)
         if (!avatar) {
             rply.text = failWithHelp(translate, i18nParams);
@@ -266,7 +269,7 @@ const polaroidTokernMaker = async (discordMessage, inputStr, mainMsg, discordCli
 
         const token = await tokernMaker(response, name);
 
-        let newImage = await addTextOnImage(token, text.text, text.secondLine, name)
+        let newImage = await addTextOnImage(token, text.text, text.secondLine, name, text.fontSizes)
         if (!newImage) {
             rply.text = failWithHelp(translate, i18nParams);
             return rply;
@@ -362,19 +365,19 @@ const getAvatar = async (discordMessage, discordClient, avatarUrl = null) => {
 }
 
 const getName = async (discordMessage, inputStr) => {
-    /**  if (!mainMsg[1]) {
-          const member = await discordMessage.guild.members.fetch(discordMessage.author)
-          let nickname = member ? member.displayName : discordMessage.author.username;
-          return { text: nickname, secondLine: '' }
-      }
-      else */
-    {
-        let line = inputStr.replace(/^\s?\S+\s?/, '').split("\n");
-        if (line[2]) line.shift();
-        return { text: line[0], secondLine: line[1] || '' }
+    let content = inputStr.replace(/^\s*\S+[ \t]*/, '');
+    let fontSizes = discordMessage?.fontSizes;
+    if (!discordMessage?.interaction && /^--size(?:\s|$)/i.test(content)) {
+        const match = /^--size[ \t]+(\d{1,2})(?:,(\d{1,2}))?(?=\s|$)[ \t]*/i.exec(content);
+        if (!match) return null;
+        fontSizes = [Number(match[1]), Number(match[2] || match[1])];
+        content = content.slice(match[0].length);
     }
-
-}
+    if (fontSizes?.some(size => size != null && (!Number.isInteger(size) || size < 12 || size > 96))) return null;
+    const lines = content.replace(/^\r?\n/, '').split(/\r?\n/);
+    if (lines[2]) lines.shift();
+    return { text: lines[0], secondLine: lines[1] || '', ...(fontSizes && { fontSizes }) };
+};
 
 
 const getImage = async url => {
@@ -463,9 +466,9 @@ const tokernMaker3 = async (imageLocation, name) => {
     }
 }
 
-async function addTextOnImage(token, text = '', text2 = '', name) {
+async function addTextOnImage(token, text = '', text2 = '', name, fontSizes) {
     try {
-        const svgBuffer = colorTextBuilder({ text, text2, size: [92, 61], position: 96 });
+        const svgBuffer = colorTextBuilder({ text, text2, fontSizes, size: [92, 61], position: 96 });
         let image = await sharp(token)
             .composite([
                 {
@@ -481,9 +484,9 @@ async function addTextOnImage(token, text = '', text2 = '', name) {
     }
 }
 
-async function addTextOnImage2(token, text = ' ', text2 = ' ', name) {
+async function addTextOnImage2(token, text = ' ', text2 = ' ', name, fontSizes) {
     try {
-        const svgBuffer = colorTextBuilder({ text, text2, size: [96, 66], position: 96 });
+        const svgBuffer = colorTextBuilder({ text, text2, fontSizes, size: [96, 66], position: 96 });
         let image = await sharp(token)
             .composite([
                 {
@@ -542,7 +545,9 @@ const discordCommand = [
             .setDescription('【方形相片風格】製作Token')
             .addAttachmentOption(option => option.setName('image').setDescription('上傳圖片').setRequired(true))
             .addStringOption(option => option.setName('text').setDescription('第一行文字').setRequired(false))
-            .addStringOption(option => option.setName('text2').setDescription('第二行文字').setRequired(false)),
+            .addStringOption(option => option.setName('text2').setDescription('第二行文字').setRequired(false))
+            .addIntegerOption(option => option.setName('size').setDescription('第一行字體大小 (px)').setMinValue(12).setMaxValue(96))
+            .addIntegerOption(option => option.setName('size2').setDescription('第二行字體大小 (px)').setMinValue(12).setMaxValue(96)),
         async execute(interaction) {
             const t = getInteractionT(interaction);
             const i18nParams = { locale: interaction._hktrpgLocale, t };
@@ -559,6 +564,7 @@ const discordCommand = [
                     interaction: true,
                     author: interaction.user,
                     attachments: new Map([['0', attachment]]),
+                    fontSizes: [interaction.options.getInteger('size'), interaction.options.getInteger('size2')],
                     content: `.token\n${text}\n${text2}`
                 };
 
@@ -578,7 +584,9 @@ const discordCommand = [
             .setDescription('【透明底圓形】製作Token')
             .addAttachmentOption(option => option.setName('image').setDescription('上傳圖片').setRequired(true))
             .addStringOption(option => option.setName('text').setDescription('第一行文字').setRequired(false))
-            .addStringOption(option => option.setName('text2').setDescription('第二行文字').setRequired(false)),
+            .addStringOption(option => option.setName('text2').setDescription('第二行文字').setRequired(false))
+            .addIntegerOption(option => option.setName('size').setDescription('第一行字體大小 (px)').setMinValue(12).setMaxValue(96))
+            .addIntegerOption(option => option.setName('size2').setDescription('第二行字體大小 (px)').setMinValue(12).setMaxValue(96)),
         async execute(interaction) {
             const t = getInteractionT(interaction);
             const i18nParams = { locale: interaction._hktrpgLocale, t };
@@ -595,6 +603,7 @@ const discordCommand = [
                     interaction: true,
                     author: interaction.user,
                     attachments: new Map([['0', attachment]]),
+                    fontSizes: [interaction.options.getInteger('size'), interaction.options.getInteger('size2')],
                     content: `.token2\n${text}\n${text2}`
                 };
 
@@ -614,7 +623,9 @@ const discordCommand = [
             .setDescription('【彩色邊框圓形】製作Token')
             .addAttachmentOption(option => option.setName('image').setDescription('上傳圖片').setRequired(true))
             .addStringOption(option => option.setName('text').setDescription('第一行文字').setRequired(false))
-            .addStringOption(option => option.setName('text2').setDescription('第二行文字').setRequired(false)),
+            .addStringOption(option => option.setName('text2').setDescription('第二行文字').setRequired(false))
+            .addIntegerOption(option => option.setName('size').setDescription('第一行字體大小 (px)').setMinValue(12).setMaxValue(96))
+            .addIntegerOption(option => option.setName('size2').setDescription('第二行字體大小 (px)').setMinValue(12).setMaxValue(96)),
         async execute(interaction) {
             const t = getInteractionT(interaction);
             const i18nParams = { locale: interaction._hktrpgLocale, t };
@@ -631,6 +642,7 @@ const discordCommand = [
                     interaction: true,
                     author: interaction.user,
                     attachments: new Map([['0', attachment]]),
+                    fontSizes: [interaction.options.getInteger('size'), interaction.options.getInteger('size2')],
                     content: `.token3\n${text}\n${text2}`
                 };
 
@@ -701,14 +713,19 @@ const discordCommand = [
 ];
 
 
-function colorTextBuilder({ size, text, text2, position }) {
-    const singleLine = text2 ? false : true;
-    const textSize = singleLine ? size[0] : size[1];
+function colorTextBuilder({ size, text, text2, position, fontSizes }) {
+    const singleLine = !text2;
+    const fallback = singleLine ? size[0] : size[1];
+    const textSize = fontSizes?.[0] ?? fallback;
+    const secondSize = fontSizes?.[1] ?? fallback;
+    const firstPosition = Math.min(84, 97 - Math.ceil(secondSize / 5.2));
+    const escapeText = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
     let svgScript = `
     <svg width="520" height="520">
       <style>
       .outline {     paint-order: stroke;     stroke: black;     stroke-width: 5px; }
       .title { fill: #bbafaf; font-size: ${textSize}px; font-weight: bold;}
+      .second { font-size: ${secondSize}px; }
       .shadow {
           -webkit-filter: drop-shadow( 3px 3px 2px rgba(0, 0, 0, .7));
           filter: drop-shadow( 3px 3px 2px rgba(0, 0, 0, .7));
@@ -716,11 +733,11 @@ function colorTextBuilder({ size, text, text2, position }) {
         }
       </style>
     `;
-    svgScript += singleLine ? `<text x="50%" y="${position}%" text-anchor="middle" class="title shadow outline">${text}</text></svg>` :
-        `<text x="50%" y="84%" text-anchor="middle" class="title shadow outline">${text}</text>
-  <text x="50%" y="97%" text-anchor="middle" class="title shadow outline">${text2}</text></svg>`;
+    svgScript += singleLine ? `<text x="50%" y="${position}%" text-anchor="middle" class="title shadow outline">${escapeText(text)}</text></svg>` :
+        `<text x="50%" y="${firstPosition}%" text-anchor="middle" class="title shadow outline">${escapeText(text)}</text>
+  <text x="50%" y="97%" text-anchor="middle" class="title second shadow outline">${escapeText(text2)}</text></svg>`;
 
-    return singleLine ? Buffer.from(svgScript) : Buffer.from(svgScript);
+    return Buffer.from(svgScript);
 }
 function getFileExtension(imageUrl) {
     const parsedUrl = new URL(imageUrl);

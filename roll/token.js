@@ -11,11 +11,8 @@ const initialize = function () {
 const variables = {};
 const fs = require('fs');
 const path = require('path');
-const jimp = require('jimp');
-const sharp = require('sharp');
+const { getAvatar } = require('../modules/roll-worker/discord-avatar');
 const { SlashCommandBuilder } = require('discord.js');
-const GeoPattern = require('geopattern');
-const { imgbox } = require("imgbox");
 const { getPool } = require('../modules/db/pool');
 const { getT, getInteractionT, resolveHelp, resolveGameName } = require('../modules/i18n/roll-i18n.js');
 const imagePool = getPool('image');
@@ -129,6 +126,7 @@ const uploadImage = async (discordMessage, discordClient, translate, avatarUrl =
             url: avatar
         }]
 
+        const { imgbox } = require('imgbox');
         const response = await imgbox(file);
 
         rply.text = (response.ok && response.files && response.files[0].url) ? response.files[0].original_url : translate('token.upload_fail_content');
@@ -205,6 +203,8 @@ const circleTokernMaker3 = async (discordMessage, inputStr, mainMsg, discordClie
         const token = await tokernMaker3(response, name);
         const circleToken = await maskImage(token, './assets/token/tokenCircleMask3.png');
 
+        const GeoPattern = require('geopattern');
+        const sharp = require('sharp');
         const pattern = GeoPattern.generate((text.text || displaynameDiscord || 'HKTRPG')).toString().replace('width="188" height="70"', 'width="520" height="520"')
         let url = Buffer.from(
             pattern
@@ -235,6 +235,7 @@ const circleTokernMaker3 = async (discordMessage, inputStr, mainMsg, discordClie
 }
 
 async function maskImage(path, maskPath) {
+    const jimp = require('jimp');
     const image = await imagePool.run(() => jimp.read(path));
     const mask = await imagePool.run(() => jimp.read(maskPath));
     image.mask(mask, 0, 0)
@@ -280,87 +281,6 @@ const polaroidTokernMaker = async (discordMessage, inputStr, mainMsg, discordCli
     }
 }
 
-const getAvatar = async (discordMessage, discordClient, avatarUrl = null) => {
-    // Prefetched by Discord gateway for Roll Worker (serializable URL only).
-    if (avatarUrl && typeof avatarUrl === 'string') {
-        return avatarUrl;
-    }
-    if (!discordMessage) {
-        return null;
-    }
-
-    // Handle slash command interactions
-    if (discordMessage.interaction) {
-        // Check for attachments in the interaction
-        if (discordMessage.attachments && discordMessage.attachments.size > 0) {
-            const attachmentsArray = [...discordMessage.attachments.values()];
-            const url = attachmentsArray.find(data => data.contentType && data.contentType.match(/image/i));
-            return (url && url.url) || null;
-        }
-
-        // Check for referenced message (reply)
-        if (discordMessage.reference) {
-            try {
-                const channel = await discordClient.channels.fetch(discordMessage.reference.channelId);
-                const referenceMessage = await channel.messages.fetch(discordMessage.reference.messageId);
-
-                // Check for attachments in the referenced message
-                if (referenceMessage.attachments && referenceMessage.attachments.size > 0) {
-                    const attachmentsArray = [...referenceMessage.attachments.values()];
-                    const url = attachmentsArray.find(data => data.contentType && data.contentType.match(/image/i));
-                    if (url && url.url) {
-                        return url.url;
-                    }
-                }
-
-                // Check for embeds with images in the referenced message
-                if (referenceMessage.embeds && referenceMessage.embeds.length > 0) {
-                    for (const embed of referenceMessage.embeds) {
-                        if (embed.image && embed.image.url) {
-                            return embed.image.url;
-                        }
-                        if (embed.thumbnail && embed.thumbnail.url) {
-                            return embed.thumbnail.url;
-                        }
-                    }
-                }
-            } catch (error) {
-                console.error('Error fetching referenced message:', error);
-            }
-        }
-
-        // Use user's avatar as fallback
-        if (discordMessage.author) {
-            return discordMessage.author.displayAvatarURL();
-        }
-
-        return null;
-    }
-
-    // Original code for regular messages
-    if (discordMessage.type === 0 && discordMessage.attachments.size === 0) {
-        if (!discordMessage.author || !discordMessage.author.displayAvatarURL) {
-            return null;
-        }
-        const member = (discordMessage.guild && await discordMessage.guild.members.fetch(discordMessage.author) || discordMessage.author)
-        return member.displayAvatarURL();
-    }
-    if (discordMessage.type === 0 && discordMessage.attachments.size > 0) {
-        const attachmentsArray = [...discordMessage.attachments.values()];
-        const url = attachmentsArray.find(data => data.contentType && data.contentType.match(/image/i));
-        return (url && url.url) || null;
-    }
-    //19 = reply
-    if (discordMessage.type === 19) {
-        const channel = await discordClient.channels.fetch(discordMessage.reference.channelId);
-        const referenceMessage = await channel.messages.fetch(discordMessage.reference.messageId)
-        const attachmentsArray = [...referenceMessage.attachments.values()];
-        const url = attachmentsArray.find(data => data.contentType && data.contentType.match(/image/i));
-        return (url && url.url) || null;
-    }
-    return null;
-}
-
 const getName = async (discordMessage, inputStr) => {
     /**  if (!mainMsg[1]) {
           const member = await discordMessage.guild.members.fetch(discordMessage.author)
@@ -390,6 +310,7 @@ const getImage = async url => {
 const tokernMaker = async (imageLocation, name) => {
     try {
 
+        const sharp = require('sharp');
         let image = await imagePool.run(() => sharp(imageLocation).resize({ height: 387, width: 375, fit: 'outside' }))
         await imagePool.run(() => image.toFile(getTempFilePath(`new_${name}`)))
         let newImage = await sharp((getTempFilePath(`new_${name}`)))
@@ -416,6 +337,7 @@ const tokernMaker = async (imageLocation, name) => {
 const tokernMaker2 = async (imageLocation, name) => {
     try {
 
+        const sharp = require('sharp');
         let image = await imagePool.run(() => sharp(imageLocation).resize({ height: 520, width: 520, fit: 'outside' }))
         await imagePool.run(() => image.toFile(getTempFilePath(`new_${name}`)))
         let newImage = await sharp((getTempFilePath(`new_${name}`)))
@@ -441,6 +363,7 @@ const tokernMaker2 = async (imageLocation, name) => {
 const tokernMaker3 = async (imageLocation, name) => {
     try {
 
+        const sharp = require('sharp');
         let image = await imagePool.run(() => sharp(imageLocation).resize({ height: 520, width: 520, fit: 'outside' }))
         await imagePool.run(() => image.toFile(getTempFilePath(`new_${name}`)))
         let newImage = await sharp((getTempFilePath(`new_${name}`)))
@@ -466,6 +389,7 @@ const tokernMaker3 = async (imageLocation, name) => {
 async function addTextOnImage(token, text = '', text2 = '', name) {
     try {
         const svgBuffer = colorTextBuilder({ text, text2, size: [92, 61], position: 96 });
+        const sharp = require('sharp');
         let image = await sharp(token)
             .composite([
                 {
@@ -484,6 +408,7 @@ async function addTextOnImage(token, text = '', text2 = '', name) {
 async function addTextOnImage2(token, text = ' ', text2 = ' ', name) {
     try {
         const svgBuffer = colorTextBuilder({ text, text2, size: [96, 66], position: 96 });
+        const sharp = require('sharp');
         let image = await sharp(token)
             .composite([
                 {

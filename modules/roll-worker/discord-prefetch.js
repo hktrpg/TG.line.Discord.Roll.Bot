@@ -1,5 +1,7 @@
 "use strict";
 
+const { resolveExportReply } = require("./export-history");
+
 /**
  * Prefetch Discord assets into serializable fields for Roll Worker.
  */
@@ -352,8 +354,8 @@ async function serializeExportMessage(element, { members, discordClient }) {
 	const content = await replaceExportMentions(element.content || '', members, discordClient);
 
 	let replyData = null;
-	if (element.referenced_message) {
-		const reply = element.referenced_message;
+	const reply = await resolveExportReply(element);
+	if (reply) {
 		replyData = {
 			contact: await replaceExportMentions(reply.content || '', members, discordClient),
 			userName: reply.author?.username || 'unknown',
@@ -361,21 +363,6 @@ async function serializeExportMessage(element, { members, discordClient }) {
 			attachments: serializeExportAttachments(reply),
 			embeds: serializeExportEmbeds(reply),
 		};
-	} else if (element.reference?.messageId && element.channel?.messages?.fetch) {
-		try {
-			const reply = await element.channel.messages.fetch(element.reference.messageId);
-			if (reply) {
-				replyData = {
-					contact: await replaceExportMentions(reply.content || '', members, discordClient),
-					userName: reply.author?.username || 'unknown',
-					isbot: Boolean(reply.author?.bot),
-					attachments: serializeExportAttachments(reply),
-					embeds: serializeExportEmbeds(reply),
-				};
-			}
-		} catch {
-			// ignore missing reply
-		}
 	}
 
 	const type = element.type;

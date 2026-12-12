@@ -7,6 +7,8 @@
 jest.setTimeout(90_000);
 
 const { spawn } = require('node:child_process');
+const { readFileSync } = require('node:fs');
+const { getExportDir } = require('../modules/roll-worker/artifacts');
 const http = require('node:http');
 const path = require('node:path');
 
@@ -53,6 +55,7 @@ const SAMPLE_HISTORY = {
 		{
 			timestamp: Date.now(),
 			contact: 'phase3g export proof line',
+			reply_to: { userName: 'quoted-user', contact: 'previous line\nnext line' },
 			userName: 'proof-user',
 			isbot: false,
 			attachments: [],
@@ -142,11 +145,11 @@ describe('Phase 3g export/story Worker remote (spawned)', () => {
 		expect(result.discordExportHtml).toBeTruthy();
 	});
 
-	it('.discord txt with exportHistoryMeta hits Worker (not needsLocal)', async () => {
+	it.each(['.discord txt', '.discord txt -withouttime'])('%s preserves a reply in the Worker output file', async (inputStr) => {
 		const stamp = Date.now();
 		const before = await client.health();
 		const result = await client.parse({
-			inputStr: '.discord txt',
+			inputStr,
 			botname: 'Discord',
 			groupid: `g-phase3g-txt-${stamp}`,
 			channelid: `c-phase3g-txt-${stamp}`,
@@ -162,6 +165,10 @@ describe('Phase 3g export/story Worker remote (spawned)', () => {
 		expect(result._rollWorkerModule).toBe('export');
 		expect(after.parseCount).toBe(before.parseCount + 1);
 		expect(result.discordExport).toBeTruthy();
+		const text = readFileSync(path.join(getExportDir(), result.discordExport + '.txt'), 'utf8');
+		expect(text).toContain('> 回覆 quoted-user: previous line\n\nphase3g export proof line');
+		expect(text).not.toContain('next line');
+		expect(text.includes('proof-user\t\n')).toBe(inputStr.includes('-withouttime'));
 	});
 
 	it('.st list hits Worker remotely (Mongo path, no Discord client)', async () => {

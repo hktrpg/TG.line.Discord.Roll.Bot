@@ -31,7 +31,7 @@ const { createWriteStream } = require('fs');
 const { PermissionFlagsBits, SlashCommandBuilder } = require('discord.js');
 const moment = require('moment-timezone');
 const { secureRandomString } = require('../utils/secure-id');
-const { hasExportHistoryMessages } = require('../modules/roll-worker/export-history');
+const { hasExportHistoryMessages, resolveExportReply, formatTextContact } = require('../modules/roll-worker/export-history');
 const {
 	getExportDir,
 	truncateExportHistoryForDemo,
@@ -182,15 +182,15 @@ const rollDiceCommand = async function ({
 
                 // Handle replied-to message
                 let replyData = null;
-                if (element.referenced_message) {
-                    const repliedTo = element.referenced_message;
-                    const repliedToContent = await replaceMentions(repliedTo.content, members);
+                const repliedTo = await resolveExportReply(element);
+                if (repliedTo) {
+                    const repliedToContent = await replaceMentions(repliedTo.content || '', members);
                     const repliedToEmbeds = (repliedTo.embeds && repliedTo.embeds.length > 0) ? repliedTo.embeds.map(embed => embed.toJSON()) : [];
                     const repliedToAttachments = (repliedTo.attachments && repliedTo.attachments.size > 0) ? repliedTo.attachments.map(attachment => attachment.toJSON()) : [];
                     replyData = {
                         contact: repliedToContent,
-                        userName: repliedTo.author.username,
-                        isbot: repliedTo.author.bot,
+                        userName: repliedTo.author?.username || 'unknown',
+                        isbot: Boolean(repliedTo.author?.bot),
                         attachments: repliedToAttachments,
                         embeds: repliedToEmbeds
                     };
@@ -232,8 +232,7 @@ const rollDiceCommand = async function ({
                         reply_to: replyData
                     };
                 }
-                if (temp)
-                    sum_messages.push(temp);
+                if (temp) sum_messages.push(temp);
             }
 
             const lastMessage = messages.last();
@@ -276,17 +275,12 @@ const rollDiceCommand = async function ({
 
             for (const element of messages.values()) {
                 let temp;
-                let content = await replaceMentions(element.content, members);
-
-                // Handle replied-to message
-                if (element.referenced_message) {
-                    const repliedTo = element.referenced_message;
-                    const repliedToContent = await replaceMentions(repliedTo.content, members);
-                    content = translate('export.reply_quote', {
-                        username: repliedTo.author.username,
-                        preview: repliedToContent.split('\n')[0]
-                    }) + content;
-                }
+                const content = await replaceMentions(element.content, members);
+                const repliedTo = await resolveExportReply(element);
+                const reply = repliedTo ? {
+                    userName: repliedTo.author?.username || 'unknown',
+                    contact: await replaceMentions(repliedTo.content || '', members)
+                } : null;
 
                 const processedEmbeds = await Promise.all(
                     (element.embeds && element.embeds.length > 0) ? element.embeds.map(async embed => {
@@ -319,8 +313,7 @@ const rollDiceCommand = async function ({
                         embeds: processedEmbeds
                     };
                 }
-                if (temp)
-                    sum_messages.push(temp);
+                if (temp) sum_messages.push({ ...temp, reply_to: reply });
             }
 
             const lastMessage = messages.last();
@@ -700,12 +693,13 @@ const rollDiceCommand = async function ({
 
             for (let index = M.length - 1; index >= 0; index--) {
                 let line = '';
+                const contact = formatTextContact(M[index], translate);
                 if (withouttime) {
                     if (M[index].isbot) {
                         line += '(🤖)';
                     }
                     line += M[index].userName + '\t\n';
-                    line += M[index].contact;
+                    line += contact;
                     line += '\n\n';
                 } else {
                     let time = M[index].timestamp.toString().slice(0, -3);
@@ -717,7 +711,7 @@ const rollDiceCommand = async function ({
                         line += '(🤖)';
                     }
                     line += M[index].userName + '\t' + dateObj + '\n';
-                    line += (M[index].contact) ? (M[index].contact) + '\n' : '';
+                    line += contact ? contact + '\n' : '';
                     line += (M[index].embeds.length > 0) ? `${M[index].embeds.join('\n')}` : '';
                     line += (M[index].attachments.length > 0) ? `${M[index].attachments.join('\n')}` : '';
                     line += '\n';

@@ -24,6 +24,7 @@ const FUNCTION_LIMIT = (process.env.DEBUG) ? [99, 99, 99, 99, 99, 99, 99, 99] : 
  * 
  */
 const fs = require('fs').promises;
+const { localReply, withReply } = require('../modules/roll-worker/export-replies');
 const stream = require('stream');
 const { promisify } = require('util');
 const pipeline = promisify(stream.pipeline);
@@ -37,7 +38,6 @@ const {
 	truncateExportHistoryForDemo,
 } = require('../modules/roll-worker/artifacts');
 const { encryptExportPayload } = require('../modules/roll-worker/export-crypto');
-const { localReply, withReply } = require('../modules/roll-worker/export-replies');
 const { getPool } = require('../modules/db/pool');
 const htmlPool = getPool('html');
 const schema = require('../modules/db/schema.js');

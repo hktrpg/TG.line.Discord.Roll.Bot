@@ -371,6 +371,18 @@ const rollDiceCommand = async function ({
 			return rply;
 
 		}
+		case trigger === '.dp' && /^char$/i.test(mainMsg[1]): {
+			rply.text = translate('coc.card_growth_usage');
+			if (!userid || !groupid || !mainMsg[2] || !schema.characterGpSwitch) return rply;
+			const active = await schema.characterGpSwitch.findOne({ id: userid, gpid: channelid || groupid });
+			if (!active?.cardId) return rply;
+			const card = await schema.characterCard.findOne({ _id: active.cardId, id: userid });
+			const skill = card?.state?.find(item => item.name?.toLowerCase() === mainMsg[2].toLowerCase());
+			if (!skill || !/^\d{1,3}$/.test(skill.itemA)) return rply;
+			rply.text = everyTimeDevelopmentPhase(skill.itemA, skill.name, translate);
+			rply.quotes = true;
+			return rply;
+		}
 		case (trigger == '.dp' || trigger == '成長檢定' || trigger == '幕間成長'): {
 			rply.text = DevelopmentPhase(mainMsg, translate);
 			rply.quotes = true;
@@ -1341,7 +1353,6 @@ function everyTimeDevelopmentPhase(target, text = '', translate) {
 	if (text == undefined) text = "";
 	let skill = rollbase.Dice(100);
 	let confident = (target <= 89);
-	if (target > 95) target = 95;
 	if (skill >= 96 || skill > target) {
 		let improved = rollbase.Dice(10);
 		result = t('coc.dp_check_label', { text }) + "\n" + t('coc.dp_roll_target', { target }) + "\n" + t('coc.dp_rolled', {

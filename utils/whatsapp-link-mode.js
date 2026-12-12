@@ -42,7 +42,7 @@ function formatPairingCode(code) {
 function pairingCodeLogLine(code) {
 	const formatted = formatPairingCode(code);
 	if (!formatted) return '';
-	return `[Whatsapp] PAIRING CODE ${formatted}`;
+	return '[Whatsapp] PAIRING CODE available';
 }
 
 const PAIRING_RATE_LIMIT_RETRY_MS = 1_800_000;
@@ -60,9 +60,7 @@ function formatPairingFailure(detail) {
 	if (isPairingRateLimit(detail)) {
 		return '[Whatsapp] Pairing code refused: rate-overlimit. Wait about 30 minutes before restarting; another restart extends the block.';
 	}
-	const body = JSON.stringify(detail || {});
-	const clipped = body.length > 500 ? `${body.slice(0, 500)}…` : body;
-	return `[Whatsapp] Pairing code refused: ${clipped}`;
+	return '[Whatsapp] Pairing code refused. Check the linking session.';
 }
 
 /**

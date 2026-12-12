@@ -337,17 +337,19 @@ async function startUpInner() {
 			}
 		});
 
-		// Same moment a QR would be issued. check-qrcode.sh notifies on this line.
-		// The code itself is the secret; do not also log the phone number.
+		const display = clientOptions.pairWithPhoneNumber
+			? require('../utils/whatsapp-pairing-display').createPairingDisplay() : null;
+		display?.clear();
+		client.on('authenticated', () => display?.clear());
 		client.on('code', (code) => {
-			const line = pairingCodeLogLine(code);
-			if (!line) return;
-			console.log(line);
+			if (display?.update(code)) console.log(pairingCodeLogLine(code));
+			else console.warn('[Whatsapp] Pairing display unavailable');
 		});
 
 		let hasEverBeenReady = false;
 		let needsReadyLogAfterDisconnect = false;
 		client.on('ready', () => {
+			display?.clear();
 			const now = Date.now();
 			if (!hasEverBeenReady) {
 				hasEverBeenReady = true;
@@ -367,6 +369,7 @@ async function startUpInner() {
 		});
 
 		client.on('disconnected', (reason) => {
+			display?.clear();
 			console.log('[WhatsApp] Client disconnected:', reason);
 			// Next successful ready after this should be announced as a reconnect.
 			needsReadyLogAfterDisconnect = true;
@@ -376,15 +379,16 @@ async function startUpInner() {
 			// A new 'ready' event should fire after successful re-auth/reconnect.
 		});
 
-		client.on('auth_failure', (msg) => {
-			console.error('[WhatsApp] Authentication failure:', msg);
+		client.on('auth_failure', () => {
+			display?.clear();
+			console.error('[WhatsApp] Authentication failure');
 		});
 
 		async function initializeWithRetry(attempt = 0) {
 			try {
 				await client.initialize();
 			} catch (error) {
-				console.error(attempt === 0 ? '[WhatsApp Init Error]' : '[WhatsApp Init Retry Error]', error);
+				console.error(attempt === 0 ? '[WhatsApp Init Error]' : '[WhatsApp Init Retry Error]', display ? 'Pairing initialization failed' : error);
 
 				if (error.message && error.message.includes('Failed to launch') && !isBrowserAlreadyRunningError(error)) {
 					console.log('[Whatsapp] Browser launch failed. Please confirm Chromium/Chrome is installed and executable path is valid.');

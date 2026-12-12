@@ -13,7 +13,7 @@
 # - Further flaps stay quiet until MIN_NOTIFY_INTERVAL_SEC.
 #
 # Pairing code mode (WHATSAPP_PAIR_PHONE) does not emit QR lines. The bot logs
-# "[Whatsapp] PAIRING CODE ABCD-EFGH" instead, about every 3 minutes.
+# "[Whatsapp] PAIRING CODE available" instead, about every 3 minutes.
 #
 # Config via env:
 #   CONTAINER_NAME=tg-bot
@@ -67,7 +67,7 @@ log() {
 link_hint() {
 	local mode="${1:-qr}"
 	if [ "${mode}" = "pairing" ]; then
-		echo "On the phone: Linked devices → Link with phone number. The code lasts about 3 minutes. LOGOUT invalidates it."
+		echo "Run ${QR_COMMAND} to show the code. On the phone: Linked devices → Link with phone number. The code lasts about 3 minutes. LOGOUT invalidates it."
 		return 0
 	fi
 	echo "Run ${QR_COMMAND} and leave it open. Scan only while it says LIVE (~${QR_TTL_SEC}s). LOGOUT kills the code."
@@ -155,8 +155,7 @@ on_qr() {
 }
 
 on_pairing() {
-	local code="$1"
-	begin_wait "pairing code ${code}" "pairing"
+	begin_wait "pairing code available" "pairing"
 }
 
 on_logout() {
@@ -202,12 +201,7 @@ handle_line() {
 		*'Client reconnected and is ready'*|*'Client is ready'*)
 			on_ready
 			;;
-		*'PAIRING CODE'*)
-			local code="${line##*PAIRING CODE }"
-			code="${code%% *}"
-			code="${code//$'\r'/}"
-			on_pairing "${code}"
-			;;
+		*'PAIRING CODE'*) on_pairing ;;
 		*'QR RECEIVED'*)
 			on_qr "QR RECEIVED"
 			;;
@@ -256,18 +250,24 @@ read_qr_snapshot() {
 	'
 }
 
+read_pairing_code() {
+	${DOCKER_BIN} exec "$CONTAINER_NAME" sh -c '
+		file=/dev/shm/hktrpg-whatsapp-pairing
+		[ -f "$file" ] && [ ! -L "$file" ] || exit 1
+		[ "$(stat -c %a "$file")" = 600 ] || exit 1
+		age=$(($(date +%s) - $(stat -c %Y "$file")))
+		[ "$age" -ge 0 ] && [ "$age" -lt 180 ] || exit 1
+		cat "$file"
+	'
+}
+
 read_link_state() {
 	local line
 	line=$(${DOCKER_BIN} logs --tail 80 "${CONTAINER_NAME}" 2>&1 | grep -E "${LINK_LOG_PATTERN}" | tail -n 1 || true)
 	case "${line}" in
 		*'Client disconnected: LOGOUT'*) echo logout ;;
 		*'Client reconnected and is ready'*|*'Client is ready'*) echo ready ;;
-		*'PAIRING CODE'*)
-			local code="${line##*PAIRING CODE }"
-			code="${code%% *}"
-			code="${code//$'\r'/}"
-			echo "pairing ${code}"
-			;;
+		*'PAIRING CODE'*) echo pairing ;;
 		*'QR RECEIVED'*|*'QR code refreshed'*) echo qr ;;
 		*) echo unknown ;;
 	esac
@@ -286,13 +286,11 @@ assess_snapshot() {
 Waiting for the next QR."
 			return 0
 			;;
-		pairing*)
-			local code="${link_state#pairing }"
-			if [ -n "${code}" ]; then
-				STATUS_TEXT="PAIRING. Enter this code on the phone: ${code}
-Linked devices → Link with phone number. A new code replaces this one about every 3 minutes."
-			else
-				STATUS_TEXT="PAIRING. The latest code was not on the last log line. Use the ntfy alert."
+		pairing)
+			STATUS_TEXT="PAIRING. Waiting for a fresh code."
+			local code=""
+			if [ -t 1 ] && code=$(read_pairing_code) && [[ "$code" =~ ^[A-Z0-9]{4}-[A-Z0-9]{4}$ ]]; then
+				STATUS_TEXT="PAIRING. Enter this code on the phone: $code"
 			fi
 			return 0
 			;;
@@ -342,7 +340,7 @@ render_qr() {
 }
 
 show_qr_main() {
-	trap 'printf "\n"; exit 0' INT TERM
+	trap 'redraw_screen; exit 0' INT TERM
 	if ! ${DOCKER_BIN} inspect "${CONTAINER_NAME}" >/dev/null 2>&1; then
 		log "Container '${CONTAINER_NAME}' not found (DOCKER_BIN='${DOCKER_BIN}')."
 		exit 1
@@ -389,6 +387,7 @@ show_qr_main() {
 }
 
 if [ "${1:-}" = "--show" ]; then
+	[ -t 1 ] || { echo "Interactive terminal required" >&2; exit 1; }
 	show_qr_main
 	exit $?
 fi
@@ -398,7 +397,7 @@ if ! ${DOCKER_BIN} inspect "${CONTAINER_NAME}" >/dev/null 2>&1; then
 	exit 1
 fi
 
-log "Starting link monitor for '${CONTAINER_NAME}' (ntfy: ${TOPIC}, cooldown ${MIN_NOTIFY_INTERVAL_SEC}s, command: ${QR_COMMAND})"
+log "Starting link monitor for '${CONTAINER_NAME}' (cooldown ${MIN_NOTIFY_INTERVAL_SEC}s, command: ${QR_COMMAND})"
 log "Scan with: ${QR_COMMAND}   (check-qrcode.sh --show — not cat last-qr.ascii)"
 
 startup_line=$(latest_link_line)

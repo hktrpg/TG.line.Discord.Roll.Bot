@@ -44,15 +44,16 @@ describe('WhatsApp link mode', () => {
 		expect(shortNumber.pairWithPhoneNumber).toBeUndefined();
 	});
 
-	it('formats the pairing code the monitor script greps', () => {
+	it('keeps codes and page errors out of monitor logs', () => {
 		expect(formatPairingCode('abcdefgh')).toBe('ABCD-EFGH');
 		expect(formatPairingCode('abcd-efgh')).toBe('ABCD-EFGH');
 		expect(formatPairingCode('')).toBe('');
 		expect(formatPairingCode(null)).toBe('');
 		expect(formatPairingCode('abc')).toBe('');
-		expect(pairingCodeLogLine('abcdefgh')).toBe('[Whatsapp] PAIRING CODE ABCD-EFGH');
+		expect(pairingCodeLogLine('abcdefgh')).toBe('[Whatsapp] PAIRING CODE available');
 		expect(pairingCodeLogLine('')).toBe('');
 		expect(pairingCodeLogLine('abc')).toBe('');
+		expect(formatPairingFailure({ message: 'ABCD-EFGH' })).not.toContain('ABCD');
 	});
 
 	it('names a rate-limit refusal without the phone number', () => {
@@ -125,4 +126,32 @@ describe('WhatsApp link mode', () => {
 		expect(client.pairingRetryTimer).toBeTruthy();
 		clearTimeout(client.pairingRetryTimer);
 	});
+});
+
+test('operator display rotates, expires and clears synthetic codes', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const { createPairingDisplay } = require('../utils/whatsapp-pairing-display');
+    jest.useFakeTimers();
+    const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'wa-display-'));
+    const file = path.join(dir, 'hktrpg-whatsapp-pairing');
+    const display = createPairingDisplay(dir);
+    try {
+        expect(display.update('abcdefgh')).toBe(true);
+        if (process.platform !== 'win32') expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+        expect(fs.readFileSync(file, 'utf8')).toBe('ABCD-EFGH');
+        jest.advanceTimersByTime(1000);
+        expect(display.update('ijklmnop')).toBe(true);
+        jest.advanceTimersByTime(179_000);
+        expect(fs.readFileSync(file, 'utf8')).toBe('IJKL-MNOP');
+        jest.advanceTimersByTime(1000);
+        expect(fs.existsSync(file)).toBe(false);
+        display.update('qrstuvwx');
+        display.clear();
+        expect(fs.existsSync(file)).toBe(false);
+    } finally {
+        display.clear();
+        fs.rmdirSync(dir);
+        jest.useRealTimers();
+    }
 });

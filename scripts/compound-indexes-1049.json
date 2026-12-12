@@ -1,0 +1,74 @@
+{
+  "trpglevelsystems": [
+    {"key": {"groupid": 1, "SwitchV2": 1}}
+  ],
+  "trpglevelsystemmembers": [
+    {"key": {"groupid": 1, "userid": 1}},
+    {"key": {"groupid": 1, "EXP": -1}}
+  ],
+  "veryimportantpeople": [
+    {"key": {"gpid": 1, "id": 1}},
+    {"key": {"id": 1, "gpid": 1}},
+    {"key": {"id": 1, "notes": 1, "platform": 1}},
+    {"key": {"gpid": 1, "notes": 1, "platform": 1}}
+  ],
+  "charactergpswitches": [
+    {"key": {"id": 1, "cardId": 1}}
+  ],
+  "accountpws": [
+    {"key": {"channel.id": 1, "channel.botname": 1}}
+  ],
+  "allowrollings": [
+    {"key": {"id": 1, "botname": 1}}
+  ],
+  "developmentrollingrecords": [
+    {"key": {"groupID": 1, "userID": 1}},
+    {"key": {"userID": 1, "date": -1}}
+  ],
+  "agendaAtHKTRPG": [
+    {"key": {"name": 1, "nextRunAt": 1, "priority": -1, "lockedAt": 1, "disabled": 1}},
+    {"key": {"nextRunAt": 1, "lockedAt": 1, "disabled": 1}},
+    {"key": {"name": 1, "disabled": 1, "lockedAt": 1}}
+  ],
+  "firsttimemessages": [
+    {"key": {"userID": 1, "botname": 1}, "unique": true}
+  ],
+  "botlocales": [
+    {"key": {"scope": 1, "scopeId": 1}, "unique": true}
+  ],
+  "thenewsmessages": [
+    {"key": {"userID": 1, "botname": 1}}
+  ],
+  "mynamedefaults": [
+    {"key": {"userID": 1, "groupID": 1}, "unique": true}
+  ],
+  "rolereacts": [
+    {"key": {"groupid": 1, "messageID": 1}}
+  ],
+  "roleinvites": [
+    {"key": {"groupid": 1, "roleID": 1}}
+  ],
+  "translatechannels": [
+    {"key": {"groupid": 1, "channelid": 1}}
+  ],
+  "bcdiceregedits": [
+    {"key": {"botname": 1, "channelid": 1}}
+  ],
+  "multiservers": [
+    {"key": {"channelid": 1, "botname": 1}},
+    {"key": {"guildID": 1, "channelid": 1}}
+  ],
+  "stories": [
+    {"key": {"ownerID": 1, "alias": 1}, "unique": true}
+  ],
+  "storyruns": [
+    {"key": {"story": 1, "createdAt": -1}},
+    {"key": {"groupID": 1, "createdAt": -1}},
+    {"key": {"starterID": 1, "createdAt": -1}},
+    {"key": {"channelID": 1, "isEnded": 1}}
+  ],
+  "forwardedmessages": [
+    {"key": {"userId": 1, "fixedId": 1}, "unique": true},
+    {"key": {"userId": 1, "sourceMessageId": 1}}
+  ]
+}

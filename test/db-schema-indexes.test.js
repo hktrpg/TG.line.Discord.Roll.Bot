@@ -26,9 +26,19 @@ test('Mongoose registers the compound keys before model compilation', () => {
         expect(models.agendaAtHKTRPG.collection.name).toBe('agendaAtHKTRPG');
         expect(models.storyRun.schema.options.timestamps).toBe(true);
         expect(indexes('patreonMember').filter(([key]) => key.keyHash)).toHaveLength(1);
+        const compound = {};
         for (const model of Object.values(models)) {
-            if (model.schema) expect(model.schema.options.indexes).toBeUndefined();
+            if (!model.schema) continue;
+            expect(model.schema.options.indexes).toBeUndefined();
+            for (const [key, options] of model.schema.indexes()) {
+                if (Object.keys(key).length < 2) continue;
+                const entries = compound[model.collection.name] ??= [];
+                entries.push(options.unique ? { key, unique: true } : { key });
+            }
         }
+        // A JSON comparison also checks field order inside each compound key.
+        const plan = require('../scripts/compound-indexes-1049.json');
+        expect(JSON.stringify(compound)).toBe(JSON.stringify(plan));
     } finally {
         jest.restoreAllMocks();
         if (previous === undefined) delete process.env.mongoURL;

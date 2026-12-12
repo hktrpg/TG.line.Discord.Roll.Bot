@@ -63,6 +63,7 @@ const rollDiceCommand = async function ({
 	switch (true) {
 		case (/^help$/i.test(mainMsg[1])): {
 			rply.text = getHelpMessage(i18nParams);
+			if (trigger === '.dp') rply.text += '\n' + translate('coc.growth_help');
 			rply.quotes = true;
 			return rply;
 		}

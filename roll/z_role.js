@@ -25,7 +25,7 @@ const gameType = function () {
 }
 const prefixs = function () {
     return [{
-        first: /^\.roleReact$/i,
+        first: /^\.roleReact(?:message)?$/i,
         second: null
     }]
 }
@@ -55,14 +55,15 @@ const rollDiceCommand = async function ({
         rply.text = translate('role.discord_only');
         return rply
     }
+    if (/^\.roleReactMessage$/i.test(mainMsg[0])) mainMsg = ['.roleReact', ...mainMsg.slice(1)];
     switch (true) {
         case /^help$/i.test(mainMsg[1]) || !mainMsg[1]: {
             rply.text = getHelpMessage({ locale, t });
             rply.quotes = true;
             return rply;
         }
-        case (!groupid || userrole < 3): {
-            rply.text = rejectUser((!groupid) ? 'notInGroup' : (userrole < 3) ? 'notAdmin' : '', translate);
+        case (!groupid || !(userrole >= 3)): {
+            rply.text = rejectUser(groupid ? 'notAdmin' : 'notInGroup', translate);
             return rply;
         }
         //new Type role React

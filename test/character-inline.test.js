@@ -22,5 +22,6 @@ test('routes the resolved numeric field through the normal cc pipeline', async (
     expect(characterGpSwitch.findOne).toHaveBeenCalledWith({ id: 'player', gpid: 'room' });
 });
 test.each(['1d4', '42\n.ch show', ''])('rejects non-percentage value %s', async value => {
-    expect((await run(value)).characterReRoll).toBe(false);
+    const response1 = await run(value);
+    expect(response1.characterReRoll).toBe(false);
 });

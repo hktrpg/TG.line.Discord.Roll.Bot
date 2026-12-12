@@ -36,7 +36,7 @@ const {
 	getExportDir,
 	truncateExportHistoryForDemo,
 } = require('../modules/roll-worker/artifacts');
-const { encryptExportPayload } = require('../modules/roll-worker/export-crypto');
+const { encryptExportPayloadBatched } = require('../modules/roll-worker/export-crypto');
 const { getPool } = require('../modules/db/pool');
 const htmlPool = getPool('html');
 const schema = require('../modules/db/schema.js');
@@ -523,7 +523,7 @@ const rollDiceCommand = async function ({
             // 在 rollDiceCommand 中使用
             let key = secureRandomString(16);
             let randomLink = secureRandomString(7);
-            let encryptedData = encryptExportPayload(newRawDate, key);
+            let encryptedData = await encryptExportPayloadBatched(newRawDate, key);
             // discordlog-new.html reads encrypted payload from window.aesData.
             const escapedEncryptedData = JSON.stringify(encryptedData);
             newValue = data

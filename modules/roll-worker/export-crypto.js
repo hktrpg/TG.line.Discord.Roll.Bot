@@ -131,6 +131,31 @@ function encryptExportPayload(data, password) {
 	return V2_PREFIX + packed.toString('base64');
 }
 
+// Feed bounded JSON batches to one gzip and one authenticated cipher. The
+// viewer still receives a single v2g payload and verifies one tag for all rows.
+async function encryptExportPayloadBatched(data, password) {
+	const { pipeline } = require('node:stream/promises');
+	const { Writable } = require('node:stream');
+	function* batches() {
+		yield '[';
+		for (let i = 0; i < data.length; i += 10) {
+			const rows = minifyExportMessages(data.slice(i, i + 10));
+			yield (i ? ',' : '') + JSON.stringify(rows).slice(1, -1);
+		}
+		yield ']';
+	}
+	const iv = crypto.randomBytes(GCM_IV_BYTES);
+	const cipher = crypto.createCipheriv('aes-128-gcm', normalizeKey(password), iv);
+	const chunks = [];
+	await pipeline(batches(), zlib.createGzip(), cipher, new Writable({
+		write(chunk, encoding, done) {
+			chunks.push(chunk);
+			done();
+		}
+	}));
+	return V2_PREFIX + Buffer.concat([iv, cipher.getAuthTag(), ...chunks]).toString('base64');
+}
+
 /**
  * Decrypt v2g. payload (Node).
  * @param {string} payload
@@ -232,6 +257,7 @@ module.exports = {
 	minifyExportMessages,
 	expandExportMessages,
 	encryptExportPayload,
+	encryptExportPayloadBatched,
 	decryptExportPayload,
 	decryptExportPayloadV2,
 	encryptExportPayloadLegacy,

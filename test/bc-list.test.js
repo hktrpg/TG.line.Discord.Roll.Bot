@@ -13,16 +13,19 @@ const { rollDiceCommand } = loaded.exports;
 const run = inputStr => rollDiceCommand({ inputStr, mainMsg: inputStr.split(' '), groupid: 'g', channelid: 'c', botname: 'Discord', userrole: 3 });
 
 test('real installed systems, paging and invalid pages', async () => {
-    const first = (await run('.bc')).text;
+    const { text: first } = await run('.bc');
     expect(first).toContain('1/');
     expect(first).toContain(' · ');
     expect(first.length).toBeLessThan(2000);
-    expect((await run('.bc list 2')).text).toContain('2/');
-    expect((await run('.bc list -1')).text).not.toContain('\n');
+    const response1 = await run('.bc list 2');
+    expect(response1.text).toContain('2/');
+    const response2 = await run('.bc list -1');
+    expect(response2.text).not.toContain('\n');
 });
 test('set inherits use permissions and writes only validated systems', async () => {
     permissionErrMsg.mockReturnValueOnce('denied');
-    expect((await run('.bc set HeroScale')).text).toBe('denied');
+    const response3 = await run('.bc set HeroScale');
+    expect(response3.text).toBe('denied');
     expect(bcdiceRegedit.findOneAndUpdate).not.toHaveBeenCalled();
     const { DynamicLoader } = require('bcdice');
     jest.spyOn(DynamicLoader.prototype, 'dynamicLoad').mockResolvedValue({ HELP_MESSAGE: 'ok' });

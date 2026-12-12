@@ -285,6 +285,30 @@ describe('roll-worker parse-router', () => {
 			client.parseLocal.mockReset();
 		});
 
+		it('correlates standby fallback and embedded attempts without changing receipt semantics', async () => {
+			const metrics = require('../modules/roll-worker/route-metrics');
+			const previous = process.env.ROLL_WORKER_METRICS;
+			process.env.ROLL_WORKER_METRICS = 'true';
+			try {
+				client.isEnabled.mockReturnValue(true);
+				client.isLocalEnabled.mockReturnValue(true);
+				client.parse.mockRejectedValue(new Error('ECONNREFUSED'));
+				client.parseLocal.mockResolvedValue({ text: 'ok' });
+				await parseRouter.parseInput({ inputStr: 'cc 50', botname: 'Telegram' });
+				const row = metrics.recent().at(-1);
+				expect(row).toMatchObject({ command: '2-coc', mode: 'standby', reason: 'transport' });
+				expect(client.parse.mock.calls[0][0].workerTraceId).toBe(row.requestId);
+				expect(client.parseLocal.mock.calls[0][0].workerTraceId).toBe(row.requestId);
+				expect(client.parseLocal.mock.calls[0][0].workerRequestId).toBeUndefined();
+				client.parseLocal.mockRejectedValue(new Error('standby down'));
+				await parseRouter.parseInput({ inputStr: 'cc 60', botname: 'Telegram' });
+				expect(metrics.recent().at(-1)).toMatchObject({ mode: 'embedded', reason: 'standbyError' });
+			} finally {
+				if (previous === undefined) delete process.env.ROLL_WORKER_METRICS;
+				else process.env.ROLL_WORKER_METRICS = previous;
+			}
+		});
+
 		it('workerError prefers parseLocal when ROLL_STANDBY enabled', async () => {
 			client.isEnabled.mockReturnValue(true);
 			client.isLocalEnabled.mockReturnValue(true);

@@ -482,7 +482,6 @@ async function routeInput(params, options, timing) {
 					skipExp: false,
 				}, parseHttpOptions);
 				if (httpLocal?.needsLocal) {
-					timing.reason = 'standbyNeedsLocal';
 					const deferred = await tryDeferBusy({
 						reason: 'needsLocal',
 						params: remoteParams,
@@ -490,6 +489,7 @@ async function routeInput(params, options, timing) {
 						moduleName: httpLocal.moduleName || moduleName,
 						alreadyQueued: deferredReplay,
 					});
+					timing.reason = 'standbyNeedsLocal';
 					if (deferred) return deferred;
 					return remoteOnlyFailResult(params.locale);
 				}
@@ -500,6 +500,7 @@ async function routeInput(params, options, timing) {
 			} catch (error) {
 				if (deferQueue.isWorkerAdmissionError(error)) return deferBeforeExecution(error);
 				if (mutates && !deferQueue.isPreFlightConnectError(error)) return remoteOnlySilentFailResult();
+				timing.reason = 'standbyError';
 				logLocalFallback('localHttpError', {
 					botname: params.botname,
 					moduleName,
@@ -562,7 +563,7 @@ async function routeInput(params, options, timing) {
 	} catch (error) {
 		if (deferQueue.isWorkerAdmissionError(error)) return deferBeforeExecution(error);
 		const preflight = deferQueue.isPreFlightConnectError(error);
-		timing.reason = deferQueue.isTransportSafeError(error) ? 'transport' : 'workerError';
+		if (metrics.enabled()) timing.reason = deferQueue.isTransportSafeError(error) ? 'transport' : 'workerError';
 		if (mutates && !(preflight && allowLocalFallback && !remoteOnly)) {
 			if (preflight) return deferBeforeExecution(error);
 			// Fail-closed: do NOT local-replay (log must not say fallback→local).

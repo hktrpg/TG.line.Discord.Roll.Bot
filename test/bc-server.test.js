@@ -30,8 +30,10 @@ test('guild admin updates only the guild record', async () => {
 });
 test('use local overrides before looking up this guild only', async () => {
     bcdiceRegedit.findOne.mockResolvedValueOnce({ trpgId: 'local' }).mockResolvedValueOnce(null).mockResolvedValueOnce({ trpgId: 'other' });
-    expect((await run('.bc 1d6')).text).toEqual('local');
+    const response1 = await run('.bc 1d6');
+    expect(response1.text).toEqual('local');
     expect(bcdiceRegedit.findOne).toHaveBeenCalledTimes(1);
-    expect((await run('.bc dicehelp', 1, 'g2')).text).toEqual('other');
+    const response2 = await run('.bc dicehelp', 1, 'g2');
+    expect(response2.text).toEqual('other');
     expect(bcdiceRegedit.findOne).toHaveBeenLastCalledWith({ botname: 'Discord', channelid: 'guild:g2' });
 });

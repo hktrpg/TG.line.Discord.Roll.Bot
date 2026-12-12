@@ -1,6 +1,7 @@
 "use strict";
 const path = require('node:path');
 const fs = require('node:fs');
+const { convertLegacyStory, parseCalculations, applyCalculations } = require('../utils/story-legacy');
 const { SlashCommandBuilder } = require('discord.js');
 const { getT, resolveHelp, resolveGameName } = require('../modules/i18n/roll-i18n.js');
 
@@ -23,7 +24,7 @@ const memoryRuns = new Map();
 
 const STORY_ALIAS_RE = /^[A-Za-z0-9_-]{1,64}$/;
 // Single pipes separate choice fields. Double pipes belong to the condition.
-const RUN_DESIGN_CHOICE_RE = /^->(?<text>[^|]+)\|\s*(?<action>[^|\s]+)\s*(?:\|\s*(?:if=(?<condition>(?:[^|]|\|\|)+)|(?<fallback>else)\s*))?(?:\|\s*stat=(?<stats>[^|]+))?$/i;
+const RUN_DESIGN_CHOICE_RE = /^->(?<text>[^|]+)\|\s*(?<action>[^|\s]+)\s*(?:\|\s*(?:if(?<independent>s)?=(?<condition>(?:[^|]|\|\|)+)|(?<fallback>else)\s*))?(?:\|\s*(?:stat=(?<stats>[^|]+)|cal=(?<cal>[^|]+)))?$/i;
 const STORY_TELLER_DIR = path.resolve(__dirname, 'storyTeller');
 const STORY_TEST_DIR = path.resolve(__dirname, '..', 'test');
 
@@ -798,6 +799,8 @@ function compileRunDesignToStory(runDesignText, { alias, title }) {
             const { text, action, condition, fallback, stats } = m.groups;
             const choice = { text: text.trim(), action };
             if (condition) choice.condition = condition.trim();
+            if (m.groups.independent) choice.isIndependentIf = true;
+            if (m.groups.cal) choice.calculations = m.groups.cal.trim();
             if (fallback) choice.isElse = true;
             if (stats) {
                 const statChanges = {};
@@ -905,7 +908,8 @@ function exportStoryToRunDesign(story) {
             lines.push('[choice]');
             for (const ch of page.choices) {
                 const segs = ['-> ' + ch.text, ch.action];
-                if (ch.condition) segs.push('if=' + ch.condition);
+                if (ch.condition) segs.push((ch.isIndependentIf ? 'ifs=' : 'if=') + ch.condition);
+                if (ch.calculations) segs.push('cal=' + ch.calculations);
                 if (ch.isElse) segs.push('else');
                 if (ch.statChanges) {
                     const parts = [];
@@ -957,49 +961,11 @@ function renderPlayerSetupPrompt(story, run, translate) {
     return text;
 }
 
-function findChoiceFromCurrentPage(story, run, targetPageId) {
-    const curr = story.pages[run.currentPageId];
-    if (!curr || !Array.isArray(curr.choices)) return null;
-
-    // Support for 2a, 2b, 2c format: extract base page number and suffix
-    const targetStr = String(targetPageId || '');
-    const basePageMatch = targetStr.match(/^(\d+)([a-z])?$/i);
-
-    if (basePageMatch) {
-        const basePage = basePageMatch[1];
-        const suffix = basePageMatch[2] || '';
-
-        // First try exact match
-        for (const c of curr.choices) {
-            if (String(c.action) === targetStr) return c;
-        }
-
-        // If no exact match and we have a suffix, try to find choice with matching base page + suffix
-        if (suffix) {
-            for (const c of curr.choices) {
-                const choiceAction = String(c.action || '');
-                const choiceMatch = choiceAction.match(/^(\d+)([a-z])?$/i);
-                if (choiceMatch && choiceMatch[1] === basePage && choiceMatch[2] === suffix) {
-                    return c;
-                }
-            }
-        }
-
-        // Fallback: try to find any choice that goes to the base page
-        for (const c of curr.choices) {
-            const choiceAction = String(c.action || '');
-            const choiceMatch = choiceAction.match(/^(\d+)([a-z])?$/i);
-            if (choiceMatch && choiceMatch[1] === basePage) {
-                return c;
-            }
-        }
-    }
-
-    // Original logic for non-matching cases
-    for (const c of curr.choices) {
-        if (String(c.action) === String(targetPageId)) return c;
-    }
-    return null;
+function findChoiceFromCurrentPage(choices, targetPageId) {
+    const target = String(targetPageId).toLowerCase();
+    const exact = choices.find(choice => String(choice.action).toLowerCase() === target);
+    if (exact || !/^\d+$/.test(target)) return exact;
+    return choices.find(choice => String(choice.action).replace(/[a-z]$/i, '') === target);
 }
 
 // Build quick-reply buttons from current page's available choices
@@ -1012,14 +978,14 @@ function getAllowedChoicesForCurrentPage(story, run) {
     for (let i = 0; i < choices.length; i++) {
         const item = choices[i];
         if (!item) continue;
-        const isConditional = !!(item.condition || item.isElse);
+        const isConditional = !item.isIndependentIf && !!(item.condition || item.isElse);
         if (isConditional) {
             // Collect contiguous conditional chain (if/else)
             const chain = [];
             let j = i;
             while (j < choices.length) {
                 const it = choices[j];
-                if (!(it && (it.condition || it.isElse))) break;
+                if (!it || it.isIndependentIf || !(it.condition || it.isElse)) break;
                 chain.push(it);
                 j++;
             }
@@ -1083,9 +1049,10 @@ function attachChoicesOutput({ rply, story, run, botname, translate = getT() }) 
     if (buttons && buttons.length > 0) rply.buttonCreate = buttons;
 }
 
-async function gotoPage({ story, run, targetPageId }) {
-    // Apply stat changes if target matches a defined choice
-    const choice = findChoiceFromCurrentPage(story, run, targetPageId);
+async function gotoPage({ allowedChoices, run, targetPageId }) {
+    // Only apply effects from the allowed choice, including same-page alternatives.
+    const choice = findChoiceFromCurrentPage(allowedChoices, targetPageId);
+    if (choice?.calculations) applyCalculations(choice.calculations, run.variables);
     if (choice && choice.statChanges) {
         for (const [k, v] of Object.entries(choice.statChanges)) {
             if (typeof v === 'number') {
@@ -1192,7 +1159,9 @@ function estimateJsonErrorLine(text, error) {
 }
 
 function validateRunDesignLines(rawText, t = getT()) {
-    const lines = String(rawText || '').split(/\r?\n/);
+    const { source, line: invalid } = convertLegacyStory(String(rawText || ''));
+    if (invalid) return { ok: false, line: invalid, message: t('storyteller.validate_unknown_syntax') };
+    const lines = source.split(/\r?\n/);
     const patterns = [
         /^\s*$/,
         /^\/\//,
@@ -1213,11 +1182,12 @@ function validateRunDesignLines(rawText, t = getT()) {
     ];
     for (let i = 0; i < lines.length; i++) {
         const line = String(lines[i]).trim();
-        if (!patterns.some(re => re.test(line))) {
+        const calculations = line.match(RUN_DESIGN_CHOICE_RE)?.groups.cal;
+        if ((calculations && !parseCalculations(calculations.trim())) || !patterns.some(re => re.test(line))) {
             return { ok: false, line: i + 1, message: t('storyteller.validate_unknown_syntax') };
         }
     }
-    return { ok: true };
+    return { ok: true, source };
 }
 
 function validateCompiledStory(story, t = getT()) {
@@ -1366,7 +1336,7 @@ const rollDiceCommand = async function ({
                         rply.text = translate('storyteller.upload_line_error', { line: lineCheck.line, message: lineCheck.message });
                         return rply;
                     }
-                    compiled = compileRunDesignToStory(rawText, { alias: aliasArg || (filename.replace(/\.[^.]+$/, '') || ''), title: customTitle });
+                    compiled = compileRunDesignToStory(lineCheck.source, { alias: aliasArg || (filename.replace(/\.[^.]+$/, '') || ''), title: customTitle });
                 }
             } catch (error) {
                 parseErrorLine = estimateJsonErrorLine(rawText, error);
@@ -1529,7 +1499,7 @@ const rollDiceCommand = async function ({
                 } else {
                     const lineCheck = validateRunDesignLines(rawText, translate);
                     if (!lineCheck.ok) { rply.text = translate('storyteller.upload_line_error', { line: lineCheck.line, message: lineCheck.message }); return rply; }
-                    compiled = compileRunDesignToStory(rawText, { alias, title: customTitle });
+                    compiled = compileRunDesignToStory(lineCheck.source, { alias, title: customTitle });
                 }
             } catch (error) {
                 const parseErrorLine = estimateJsonErrorLine(rawText, error);
@@ -2001,7 +1971,7 @@ const rollDiceCommand = async function ({
                 rply.text = translate('storyteller.page_not_found', { page: actualTargetPage, pages: Object.keys(story.pages).join(', ') });
                 return rply;
             }
-            await gotoPage({ story, run, targetPageId: target });
+            await gotoPage({ allowedChoices, run, targetPageId: target });
             const text = renderPageText(story, run, run.currentPageId, translate);
             await saveRun(ctx, run);
             rply.text = text;

@@ -1,11 +1,13 @@
 # HKTRPG i18n Translation Scope
 
-Last updated: 2026-07-13
+Last updated: 2026-12-18
 
 This document records **what is translated today**, **what is partial**, and **what is not started**.  
 Update this file whenever you migrate a module or add lang keys.
 
 ---
+
+The admin report uses `admin.state_report.users_unavailable` when totals cannot be read and `admin.state_report.users_missing_dates` when totals are known but a monthly comparison is unavailable.
 
 ## System overview
 

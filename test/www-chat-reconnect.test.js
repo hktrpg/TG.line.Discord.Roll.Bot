@@ -57,7 +57,8 @@ test('reports a server that never sends chatReady and accepts a later ready even
     handlers.connect();
     const onTimeout = context.setTimeout.mock.calls[0][0];
     onTimeout();
-    expect(context.alert).toHaveBeenCalledWith('伺服器尚未就緒或版本不相容，請稍後再試。');
+    expect(context.alert).toHaveBeenCalledWith(require('../lang/zh-tw.json').www.views.roll_server_not_ready);
+    expect(context.alert).toHaveBeenCalledWith(expect.stringMatching(/先複製草稿.*重新載入/));
     handlers.chatReady();
     expect(state.chatReady).toBe(true);
 });

@@ -319,7 +319,7 @@ describe('i18n module', () => {
         test('core zh-tw strings match baseline', () => {
             const t = i18n.createTranslator('zh-tw');
             expect(t('common.errors.no_response_prefix', { prefix: '.cc ' })).toMatchSnapshot();
-            expect(t('rollbase.errors.dice_count_limit', { below: 0, above: 100 })).toMatchSnapshot();
+            expect(t('rollbase.errors.dice_count_limit', { min: 1, max: 1000 })).toMatchSnapshot();
             expect(t('lang.current', { locale: 'zh-tw' })).toMatchSnapshot();
         });
     });

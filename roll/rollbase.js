@@ -29,12 +29,12 @@ function getErrorMessages(t) {
   const translate = t || i18n.createTranslator(i18n.DEFAULT_LOCALE);
   return {
     DICE_COUNT_LIMIT: translate('rollbase.errors.dice_count_limit', {
-      below: DICE_LIMITS.MIN_DICE_COUNT - 1,
-      above: DICE_LIMITS.MAX_DICE_COUNT
+      min: DICE_LIMITS.MIN_DICE_COUNT,
+      max: DICE_LIMITS.MAX_DICE_COUNT
     }),
     DICE_SIDES_LIMIT: translate('rollbase.errors.dice_sides_limit', {
-      below: DICE_LIMITS.MIN_DICE_SIDES - 1,
-      above: DICE_LIMITS.MAX_DICE_SIDES
+      min: DICE_LIMITS.MIN_DICE_SIDES,
+      max: DICE_LIMITS.MAX_DICE_SIDES
     }),
     DISPLAY_LIMIT: translate('rollbase.errors.display_limit'),
     MAX_ROLL_TIMES: translate('rollbase.errors.max_roll_times', {
@@ -83,7 +83,7 @@ const variables = {};
  * @returns {string} 遊戲名稱
  */
 const gameName = function (params = {}) {
-    return resolveGameName(params, 'rollbase.game_name', '【基本擲骰】.z xDy kl dh');
+    return resolveGameName(params, 'rollbase.game_name', '【基本擲骰】2d6+1、4d6kh3、.rr');
 }
 
 /**

@@ -53,7 +53,7 @@ function userGrowthLines(rows, t) {
         return fmt(base + added) + ' (+' + fmt(added) + ', ' + rate + ')';
     };
     const months = counts => {
-        if (counts.missing) return fmt(counts.total) + ' · ' + key('unavailable');
+        if (counts.missing) return fmt(counts.total) + ' · ' + key('missing_dates');
         const { total, current, sincePrevious } = counts;
         return delta(current, total - current) + ' / ' + delta(sincePrevious - current, total - sincePrevious);
     };

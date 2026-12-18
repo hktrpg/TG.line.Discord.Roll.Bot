@@ -1,7 +1,7 @@
 // Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
 
-exports[`i18n module zh-tw regression snapshots core zh-tw strings match baseline 1`] = `".cc 指令沒有得到回應，請檢查內容"`;
+exports[`i18n module zh-tw regression snapshots core zh-tw strings match baseline 1`] = `".cc 這次沒有收到指令結果。請輸入 bothelp 核對格式。如果指令會更改資料，請先查看變更是否已生效。"`;
 
-exports[`i18n module zh-tw regression snapshots core zh-tw strings match baseline 2`] = `"不支援0顆以下及100顆以上骰子"`;
+exports[`i18n module zh-tw regression snapshots core zh-tw strings match baseline 2`] = `"每組可擲 1 至 1000 顆骰子。請修改 d 前的數字，例如 2d6。"`;
 
-exports[`i18n module zh-tw regression snapshots core zh-tw strings match baseline 3`] = `"目前語言 Current language：zh-tw"`;
+exports[`i18n module zh-tw regression snapshots core zh-tw strings match baseline 3`] = `"目前的回覆語言為 zh-tw。輸入 .lang list 查看其他選項。"`;

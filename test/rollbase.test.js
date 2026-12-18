@@ -66,7 +66,7 @@ describe('Rollbase Module Tests', () => {
   test('Test gameName returns correct name', () => {
     const name = rollbaseModule.gameName();
     expect(name).toBeTruthy();
-    expect(name).toBe('【基本擲骰】.z xDy kl dh');
+    expect(name).toBe('【基本擲骰】2d6+1、4d6kh3、.rr');
   });
 
   test('Test gameType returns correct type', () => {

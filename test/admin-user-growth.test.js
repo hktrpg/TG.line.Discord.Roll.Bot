@@ -4,7 +4,7 @@ const { MongoMemoryServer } = require('mongodb-memory-server');
 const { readUserGrowth, userGrowthLines } = require('../modules/runtime/user-growth');
 const month = { start: new Date('2026-12-01T00:00:00+08:00'), end: new Date('2026-12-31T23:59:59.999+08:00') };
 const now = new Date('2027-01-02T08:00:00+08:00');
-const t = (key, params) => params?.count ?? key.split('_').pop();
+const t = (key, params) => params?.count ?? key.replace('admin.state_report.users_', '');
 
 let db, server, model;
 beforeAll(async () => {
@@ -31,8 +31,8 @@ test('counts unique platform accounts at HK month boundaries including December 
 test('unknown dates preserve counts but suppress calendar estimates', async () => {
     await model.collection.insertOne({ _id: 'legacy', botname: 'Discord', userID: 'old' });
     const lines = userGrowthLines(await readUserGrowth(model, month, now), t);
-    expect(lines[3]).toBe('1 · unavailable');
-    expect(lines).toContain('Discord 1 · unavailable');
+    expect(lines[3]).toBe('1 · missing_dates');
+    expect(lines).toContain('Discord 1 · missing_dates');
 });
 test('an unavailable database is distinct from an empty one', async () => {
     expect(userGrowthLines(await readUserGrowth(null, month), t)).toEqual(['unavailable']);

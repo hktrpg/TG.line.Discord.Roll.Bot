@@ -290,7 +290,7 @@
                 <div class="chat-container">
                     <div id="personal-room-notice" class="alert alert-info small p-2 m-2" role="alert" style="display: none; margin-bottom: 0;">
                         <span class="iconify" data-icon="bi:info-circle-fill"></span>
-                        <span data-www-i18n="roll_personal_notice">個人小屋所有資料只存在本機，伺服器不會儲存。</span>
+                        <span data-www-i18n="roll_personal_notice">紀錄保存在此瀏覽器。送出的文字會傳到伺服器處理，請勿輸入私密資料。</span>
                     </div>
                     <div id="container-content">
                         <div id="content" class="p-2">
@@ -345,10 +345,10 @@
                         <form id="send-form" class="needs-validation" novalidate>
                             <div class="input-group">
                                 <textarea class="form-control message-input" name="msg" id="msg" 
-                                    data-www-i18n-placeholder="roll_message_placeholder" placeholder="說點什麼？" maxlength="1000" rows="1" required>1d100</textarea>
+                                    data-www-i18n-placeholder="roll_message_placeholder" placeholder="輸入訊息或骰式，例如 2d6+1" maxlength="1000" rows="1" required>1d100</textarea>
                                 <div class="input-group-append">
                                     <span class="input-group-text char-counter" id="charCounter">4/1000</span>
-                                    <button type="submit" class="btn btn-primary" id="sendBtn">
+                                    <button type="submit" class="btn btn-primary" id="sendBtn" data-www-i18n-aria="roll_send" aria-label="送出">
                                         <span class="iconify" data-icon="bi:send-fill"></span>
                                     </button>
                                 </div>
@@ -375,7 +375,7 @@
                     </button>
                 </div>
                 <div class="modal-body" data-www-i18n="roll_clear_personal_body">
-                    此操作將會清除「個人小屋」的訊息。個人小屋的訊息只會儲存在本機，不會上傳到伺服器。清空後無法復原，確定要繼續嗎？
+                    要清空此瀏覽器的「個人小屋」紀錄嗎？房間會保留，已清空的紀錄無法復原。清空不會撤回已傳到伺服器的訊息。
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" data-dismiss="modal" data-www-i18n="roll_btn_cancel">取消</button>
@@ -400,11 +400,12 @@
                     </button>
                 </div>
                 <div class="modal-body" data-www-i18n-html="roll_readme_html">
-                    <h6>基本功能</h6>
-                    <!-- zh fallback until i18n loads -->
+                    <h6>第一次擲骰</h6>
+                    <p>輸入 <code>2d6+1</code>，按 Enter 或紙飛機圖示送出。輸入 <code>bothelp Base</code> 查看更多例子。</p>
+                    <p>個人小屋的紀錄存於此瀏覽器。送出的文字會傳到伺服器處理，請勿輸入私密資料。</p>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-dismiss="modal" data-www-i18n="roll_btn_close">Close</button>
+                    <button type="button" class="btn btn-secondary" data-dismiss="modal" data-www-i18n="roll_btn_close">關閉</button>
                 </div>
             </div>
         </div>
@@ -2905,7 +2906,7 @@
                     if (epoch !== state.joinEpoch || room !== chatroomManager.currentRoom) return;
                     state.isHistoryLoading = false;
                     console.error('Failed to join room:', error);
-                    alert(rt('roll_room_unavailable') || '聊天室尚未連線，請稍後再試。');
+                    alert(rt('roll_room_unavailable') || '尚未連上這個聊天室。請稍後在列表再選一次房間，連線後才送出訊息。');
                 }
             },
             init: () => {
@@ -2943,7 +2944,7 @@
                         state.chatReadyTimer = null;
                         if (state.socket?.connected && !state.chatReady &&
                             chatroomManager.currentRoom !== CONFIG.PERSONAL_ROOM) {
-                            alert(rt('roll_server_not_ready') || '伺服器尚未就緒或版本不相容，請稍後再試。');
+                            alert(rt('roll_server_not_ready') || '已連上伺服器，但聊天室仍未就緒。若一直未能使用，請先複製草稿，再重新載入頁面。');
                         }
                     }, 10000);
                     state.reconnectAttempts = 0;
@@ -3019,7 +3020,7 @@
                             state.isHistoryLoading = false;
                         }
                         if (chatroomManager.currentRoom === batchRoom && status.requestId === state.joinEpoch) {
-                            alert(rt('roll_history_unavailable') || '無法載入聊天室紀錄，請稍後重試。');
+                            alert(rt('roll_history_unavailable') || '未能載入先前的訊息。請在聊天室列表再按一次這個房間，重新載入紀錄。');
                         }
                         return;
                     }
@@ -3281,14 +3282,14 @@
                     if (state.socket) {
                         try {
                             if (!state.socket.connected || state.readyRoom !== formData.roomNumber) {
-                                alert(rt('roll_room_unavailable') || '聊天室尚未連線，請稍後再試。');
+                                alert(rt('roll_room_unavailable') || '尚未連上這個聊天室。請稍後在列表再選一次房間，連線後才送出訊息。');
                                 return;
                             }
                             // 與伺服器通訊維持原有格式（伺服器端會在前綴加上換行）
                             const result = await state.socket.timeout(40000).emitWithAck("send", formData);
                             if (!result?.ok) {
                                 if (result?.code === 'rejected') {
-                                    alert(rt('roll_send_failed') || '發送訊息失敗，請稍後再試');
+                                    alert(rt('roll_send_failed') || '聊天室拒絕了這則訊息。請檢查暱稱及訊息內容，稍後再試。');
                                     return;
                                 }
                                 throw new Error('Message save was not confirmed');
@@ -3488,17 +3489,17 @@
             // 輸入驗證
             validateInput: (text) => {
                 if (!text || typeof text !== 'string') {
-                    return { valid: false, error: rt('roll_invalid_input') || '無效的輸入' };
+                    return { valid: false, error: rt('roll_invalid_input') || '請輸入文字或擲骰指令，例如 1d20。' };
                 }
                 
                 const trimmed = text.trim();
                 
                 if (trimmed.length === 0) {
-                    return { valid: false, error: rt('roll_message_empty') || '訊息不能為空' };
+                    return { valid: false, error: rt('roll_message_empty') || '請先輸入訊息。只輸入空格無法送出。' };
                 }
                 
                 if (trimmed.length > securityManager.config.maxMessageLength) {
-                    return { valid: false, error: rt('roll_message_too_long', { max: securityManager.config.maxMessageLength }) || `訊息長度不能超過 ${securityManager.config.maxMessageLength} 字` };
+                    return { valid: false, error: rt('roll_message_too_long', { max: securityManager.config.maxMessageLength }) || `訊息太長，請縮短至 ${securityManager.config.maxMessageLength} 字以內，或分開幾次送出。` };
                 }
                 
                 // 檢查是否包含可疑的腳本標籤
@@ -3514,7 +3515,7 @@
                 for (const pattern of suspiciousPatterns) {
                     if (pattern.test(trimmed)) {
                         console.warn('Suspicious input detected:', trimmed.substring(0, 50));
-                        return { valid: false, error: rt('roll_message_blocked') || '訊息包含不允許的內容' };
+                        return { valid: false, error: rt('roll_message_blocked') || '訊息未送出。內容看似包含程式碼，請移除相關片段再試。' };
                     }
                 }
                 
@@ -3535,7 +3536,7 @@
                 if (securityManager.state.messageCount >= securityManager.config.maxMessagesPerMinute) {
                     return {
                         allowed: false,
-                        error: rt('roll_rate_limit', { max: securityManager.config.maxMessagesPerMinute }) || `發送過快，請稍後再試（最多 ${securityManager.config.maxMessagesPerMinute} 則/分鐘）`
+                        error: rt('roll_rate_limit', { max: securityManager.config.maxMessagesPerMinute }) || `已達發送上限（${securityManager.config.maxMessagesPerMinute} 則/分鐘）。這次未送出，請稍後再試。`
                     };
                 }
                 
@@ -4220,7 +4221,7 @@
                                 limit: option.autocomplete.limit || 8,
                                 minQueryLength: option.autocomplete.minQueryLength || 1,
                                 placeholder: option.autocomplete.placeholder || option.description,
-                                noResultsText: option.autocomplete.noResultsText || rt('roll_autocomplete_no_results') || '找不到相關結果'
+                                noResultsText: option.autocomplete.noResultsText || rt('roll_autocomplete_no_results') || '沒有相符的選項，請縮短關鍵字再試。'
                             };
                             
                             // 為輸入框添加自動完成
@@ -4295,7 +4296,7 @@
                             isValid = false;
                             const errorEl = document.getElementById(`error-for-${option.name}`);
                             if (errorEl) {
-                                errorEl.textContent = rt('roll_filter_required') || '此為必填欄位';
+                                errorEl.textContent = rt('roll_filter_required') || '請先填寫這一項，再執行指令。';
                             }
                             
                             const control = inputsContainer.querySelector(`[name="${option.name}"]`) || inputsContainer.querySelector(`[data-name="${option.name}"]`);

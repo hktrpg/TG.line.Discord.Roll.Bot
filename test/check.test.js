@@ -48,7 +48,7 @@ describe('Check Module Tests', () => {
                 role: check.role.admin,
                 name: 'Discord'
             });
-            expect(result).toContain('這裡不是群組，這是頻道功能，需要在頻道上使用');
+            expect(result).toContain('請在群組或伺服器的文字頻道使用這個指令');
         });
 
         test('Returns admin error when user is not admin', () => {
@@ -58,7 +58,7 @@ describe('Check Module Tests', () => {
                 role: check.role.user,
                 name: 'Discord'
             });
-            expect(result).toContain('你沒有相關權限，禁止使用這功能，\n你需要有群組管理員權限');
+            expect(result).toContain('只有群組管理員可執行這個指令');
         });
 
         test('Returns manager error when user is not manager', () => {
@@ -68,7 +68,7 @@ describe('Check Module Tests', () => {
                 role: check.role.user,
                 name: 'Discord'
             });
-            expect(result).toContain('你沒有相關權限，禁止使用這功能，\n你需要有管理此頻道的權限或群組管理員權限');
+            expect(result).toContain('需要頻道管理權限或群組管理員權限');
         });
 
         test('Returns Discord error when not in Discord', () => {
@@ -78,7 +78,7 @@ describe('Check Module Tests', () => {
                 role: check.role.admin,
                 name: 'Telegram'
             });
-            expect(result).toContain('這是Discord限定功能');
+            expect(result).toContain('只適用於 Discord');
         });
 
         test('Returns multiple error messages when multiple checks fail', () => {
@@ -88,9 +88,9 @@ describe('Check Module Tests', () => {
                 role: check.role.user,
                 name: 'Telegram'
             });
-            expect(result).toContain('這裡不是群組，這是頻道功能，需要在頻道上使用');
-            expect(result).toContain('你沒有相關權限，禁止使用這功能，\n你需要有管理此頻道的權限或群組管理員權限');
-            expect(result).toContain('這是Discord限定功能');
+            expect(result).toContain('請在群組或伺服器的文字頻道使用這個指令');
+            expect(result).toContain('需要頻道管理權限或群組管理員權限');
+            expect(result).toContain('只適用於 Discord');
         });
 
         test('Handles superAdmin role correctly', () => {
@@ -120,7 +120,7 @@ describe('Check Module Tests', () => {
                 role: check.role.ban,
                 name: 'Discord'
             });
-            expect(result).toContain('你沒有相關權限，禁止使用這功能，\n你需要有群組管理員權限');
+            expect(result).toContain('只有群組管理員可執行這個指令');
         });
     });
 }); 

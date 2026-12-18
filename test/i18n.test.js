@@ -99,6 +99,19 @@ describe('i18n module', () => {
             expect(t('lang.usage')).toContain('/lang');
         });
 
+        test.each([
+            ['zh-tw', /則\s*\/\s*分鐘/],
+            ['zh-hans', /则\s*\/\s*分钟/],
+            ['en', /messages per minute/i]
+        ])('the chat rate limit includes the configured count and time unit (%s)', (locale, unit) => {
+            const t = i18n.createTranslator(locale);
+            for (const max of [7, 41]) {
+                const message = t('www.views.roll_rate_limit', { max });
+                expect(message.match(/\d+/g)).toContain(String(max));
+                expect(message).toMatch(unit);
+            }
+        });
+
         test('loads funny overlay bundles for indexed content', () => {
             const t = i18n.createTranslator('en');
             expect(t('funny.joke_0')).toContain('fan');

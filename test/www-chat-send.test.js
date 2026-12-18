@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const i18n = require('../modules/i18n/i18n.js');
 
 const server = fs.readFileSync(path.join(__dirname, '../modules/core-www.js'), 'utf8');
 const start = server.indexOf('socket.on("send", safeSocketHandler');
@@ -104,4 +105,23 @@ test('acknowledgement timeout preserves text and reports an uncertain result', a
     await submit();
     expect(msgInput.value).toBe('typed message');
     expect(context.alert).toHaveBeenCalledWith('roll_send_unconfirmed');
+});
+
+test.each([
+    ['zh-tw', /無法確認.*儲存/, /先查看聊天室.*重試/],
+    ['zh-hans', /无法确认.*保存/, /先查看聊天室.*重试/],
+    ['en', /could not be confirmed.*saved/i, /check the chat before retrying/i]
+])('an unconfirmed save explains uncertainty and how to avoid a duplicate (%s)', async (locale, status, action) => {
+    const { submit, msgInput, context } = makeClient({ reply: async () => ({ ok: false, code: 'unconfirmed' }) });
+    const t = i18n.createTranslator(locale);
+    context.getPageLocale = () => locale;
+    context.rt = key => t(`www.views.${key}`);
+
+    await submit();
+
+    expect(msgInput.value).toBe('typed message');
+    expect(context.alert).toHaveBeenCalledTimes(1);
+    const [message] = context.alert.mock.calls[0];
+    expect(message).toMatch(status);
+    expect(message).toMatch(action);
 });

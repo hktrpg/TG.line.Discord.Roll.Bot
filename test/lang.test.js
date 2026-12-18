@@ -47,7 +47,7 @@ describe('lang module', () => {
     test('help via rollDiceCommand', async () => {
         const r = await lang.rollDiceCommand({ mainMsg: ['.lang', 'help'] });
         expect(r.type).toBe('text');
-        expect(r.text).toContain('.lang');
+        expect(r.text).toContain('.lang en');
         expect(r.quotes).toBe(true);
     });
 
@@ -79,16 +79,20 @@ describe('lang module', () => {
         expect(r.text).toMatch(/zh-tw|en|zh-hans/);
     });
 
-    test('denies guild set without admin role', async () => {
+    test.each([
+        ['zh-tw', /需要.*管理員權限/],
+        ['zh-hans', /需要.*管理员权限/],
+        ['en', /administrator permission required/i]
+    ])('explains why a member cannot change the server language (%s)', async (locale, reason) => {
         const r = await lang.rollDiceCommand({
-            mainMsg: ['.lang', 'en'],
+            mainMsg: ['.lang', locale === 'en' ? 'zh-tw' : 'en'],
             groupid: 'g1',
             userid: 'u1',
             userrole: 1,
-            locale: 'zh-tw',
-            t: i18n.createTranslator('zh-tw')
+            locale,
+            t: i18n.createTranslator(locale)
         });
-        expect(r.text).toBeTruthy();
+        expect(r.text).toMatch(reason);
         expect(r.text).not.toContain('set_success');
     });
 

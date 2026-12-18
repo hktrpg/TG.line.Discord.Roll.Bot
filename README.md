@@ -97,6 +97,10 @@ Thanks to LarryLo Retsnimle (original open-source bot tutorials), 布大獅 (cod
   - LOKI Lokinen，木易 陳，Luo Ray，Vivian  -   因為有他們捐助，才可以把HKTRPG搬到更好的機子上
   - 以及其他一直幫助和意見的朋友
 
+## 開發與驗收
+
+改動 App 介面、Bot 回覆或相關行為時，請按[文字驗收清單](docs/app-copy-acceptance.md)逐段核對。每段說明至少要讓使用者明白含意、原因、計算方法、具體例子或下一步其中一項。
+
 ## 自架／部署
 
 1. 複製 `.env.copy` 為 `.env`，填入各平台 Token 與 MongoDB 設定。

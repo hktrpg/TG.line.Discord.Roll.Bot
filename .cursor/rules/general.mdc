@@ -110,3 +110,4 @@ alwaysApply: true
 - [ ] Follows existing code patterns
 - [ ] Doesn't break existing functionality
 - [ ] Tests written for critical/new features (if applicable)
+- [ ] For App screens and Bot replies, use `app-copy-review` and the [copy acceptance checklist](../../docs/app-copy-acceptance.md). Check every affected explanation against actual behaviour and record an answer to at least one of the five questions. Unverified or failed items block acceptance and release.

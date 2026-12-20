@@ -30,6 +30,20 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
+
+      - name: Enable project Yarn 1.22.22
+        run: |
+          corepack enable yarn
+          corepack install
+          ci_yarn_version="$(yarn --version)"
+          echo "Using Yarn ${ci_yarn_version}"
+          test "${ci_yarn_version}" = "1.22.22"
+
+      # setup-node resolves the cache directory with the active Yarn version.
+      - name: Restore Yarn cache
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
           cache: 'yarn'
 
       - name: Install dependencies
@@ -52,3 +66,18 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: true
+
+  ci-required:
+    name: CI required
+    runs-on: ubuntu-latest
+    needs: build-and-test
+    if: ${{ always() }}
+    steps:
+      - name: Require successful build and tests
+        env:
+          BUILD_AND_TEST_RESULT: ${{ needs.build-and-test.result }}
+        run: |
+          if [ "$BUILD_AND_TEST_RESULT" != "success" ]; then
+            echo "::error::build-and-test completed with result: $BUILD_AND_TEST_RESULT"
+            exit 1
+          fi

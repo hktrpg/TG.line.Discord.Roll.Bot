@@ -83,6 +83,39 @@ test('resolves a Threads share and keeps the original album in order', async () 
     expect(fetcher).toHaveBeenCalledTimes(2);
 });
 
+test('resolves a Threads share to the inline video on the requested text post only', async () => {
+    const post = {
+        code: 'target', media_type: 19, image_versions2: { candidates: [] },
+        text_post_app_info: {
+            linked_inline_media: { code: 'embedded', ...clip(video) },
+            direct_replies: { edges: [{ node: { code: 'reply', ...clip(other) } }] },
+        },
+    };
+    jest.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: '/@author/post/target?xmt=ref' } }))
+        .mockResolvedValueOnce(page({ post, related: { ...post, code: 'other', text_post_app_info: { linked_inline_media: clip(other) } } }));
+    await expect(readPrimaryMedia({ url: 'https://www.threads.com/share/abc123', extractor: 'threads' }))
+        .resolves.toEqual({ kind: 'video', url: video });
+});
+
+test('does not use quotes or replies as an inline video for a Threads text post', async () => {
+    jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(page({
+        code: 'target', media_type: 19,
+        text_post_app_info: { share_info: { quoted_post: clip(other) }, direct_replies: [clip(other)] },
+    }));
+    await expect(readPrimaryMedia({ url: 'https://www.threads.com/@author/post/target', extractor: 'threads' }))
+        .resolves.toEqual({ kind: 'unavailable' });
+});
+
+test('does not trust an off-site video URL in linked inline media', async () => {
+    jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(page({
+        code: 'target', media_type: 19,
+        text_post_app_info: { linked_inline_media: clip('https://unrelated.example/video.mp4') },
+    }));
+    await expect(readPrimaryMedia({ url: 'https://www.threads.com/@author/post/target', extractor: 'threads' }))
+        .resolves.toEqual({ kind: 'video', url: undefined });
+});
+
 test('returns only images from a photo-only post even when replies and quotes contain video', async () => {
     jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(page({
         reply: { code: 'reply', ...clip(other) },

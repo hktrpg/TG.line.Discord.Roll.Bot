@@ -387,18 +387,31 @@ async function downloadSocialVideo(link, directory, maxBytes, primary, { name = 
             '--', primary?.watchId ? 'https://www.facebook.com/watch/?v=' + primary.watchId : link.url,
         ]);
         checkDownloaderMetadata(stdout);
-        const info = await stat(infoFile).catch(error => {
+        const fileIfPresent = file => stat(file).catch(error => {
             if (error.code !== 'ENOENT') throw error;
         });
+        const info = await fileIfPresent(infoFile);
+        let canRetrySD = false;
         if (info && info.size <= 4 * MIB) {
             const { formats: catalog } = JSON.parse(await readFile(infoFile, 'utf8'));
             const pair = Array.isArray(catalog) && fittingTrackPair(catalog, maxBytes);
             if (pair) formats.splice(2, 0, pair);
+            if (link.extractor === 'facebook.*' && Array.isArray(catalog)) {
+                const hasMP4 = id => catalog.some(f => f?.format_id === id && f.ext === 'mp4' && f.protocol === 'https');
+                canRetrySD = hasMP4('hd') && hasMP4('sd');
+            }
         }
-        if (info) await runDownloader([
-            '--load-info-json', infoFile, '--limit-rate', '4M', '--format', formats.join('/'),
+        const download = format => runDownloader([
+            '--load-info-json', infoFile, '--limit-rate', '4M', '--format', format,
             '--merge-output-format', 'mp4', '--output', input,
         ]);
+        if (info) {
+            await download(formats.join('/'));
+            // Facebook often omits sizes. yt-dlp exits successfully without a file when HD exceeds --max-filesize.
+            if (canRetrySD && !(await fileIfPresent(input))) {
+                await download(`${singleFormat}[format_id='sd']`);
+            }
+        }
     }
     const source = await stat(input).catch(error => {
         if (error.code !== 'ENOENT') throw error;

@@ -771,6 +771,50 @@ test('resolves a Facebook share to a Reel, uploads the file, then cleans up', as
     await expect(stat(request.sendMedia.mock.calls[0][0].attachments[0].file)).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
+test.each(['Telegram', 'Discord'])('retries a skipped Facebook HD share with SD once on %s', async platform => {
+    const share = 'https://www.facebook.com/share/v/abc/';
+    jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(null, {
+        status: 302, headers: { location: '/reel/123/?share_url=ref' },
+    }));
+    sourceFormats = ['sd', 'hd'].map(format_id => ({ format_id, ext: 'mp4', protocol: 'https' }));
+    videoDuration = 179.48;
+    execFile.mockImplementationOnce(execFile.getMockImplementation())
+        .mockImplementationOnce((_cmd, _args, _opts, done) => done(null, { stdout: 'File is larger than max-filesize' }));
+    const request = telegram({ platform, groupId: platform === 'Telegram' ? -100_123 : '456', text: '.video ' + share + '?mibextid=abc' });
+    await handleSocialVideo(request);
+    const downloads = execFile.mock.calls.filter(([, args]) => args.includes('--load-info-json')).map(([, args]) => args);
+    expect(downloads).toHaveLength(2);
+    const [first, retry] = downloads;
+    expect(retry[retry.indexOf('--load-info-json') + 1]).toBe(first[first.indexOf('--load-info-json') + 1]);
+    expect(retry[retry.indexOf('--format') + 1]).toContain("[format_id='sd']");
+    expect(retry[retry.indexOf('--max-filesize') + 1]).toBe(String(30 * 1024 * 1024));
+    expect(reserveVideoQuota).toHaveBeenCalledTimes(1);
+    expect(request.sendMedia).toHaveBeenCalledWith({ attachments: videoAttachment, url: share });
+    expect(refund).not.toHaveBeenCalled();
+});
+
+test('stops after one skipped Facebook SD retry and refunds the single reservation', async () => {
+    sourceFormats = ['sd', 'hd'].map(format_id => ({ format_id, ext: 'mp4', protocol: 'https' }));
+    const skip = (_cmd, _args, _opts, done) => done(null, { stdout: 'File is larger than max-filesize' });
+    execFile.mockImplementationOnce(execFile.getMockImplementation())
+        .mockImplementationOnce(skip).mockImplementationOnce(skip);
+    const request = telegram();
+    await handleSocialVideo(request);
+    expect(execFile.mock.calls.filter(([, args]) => args.includes('--load-info-json'))).toHaveLength(2);
+    expect(request.sendMedia).not.toHaveBeenCalled();
+    expect(request.sendText).toHaveBeenCalledWith(expect.stringContaining('30 MiB'));
+    expect(reserveVideoQuota).toHaveBeenCalledTimes(1);
+    expect(refund).toHaveBeenCalledTimes(1);
+});
+
+test('does not request SD when the first Facebook download succeeds', async () => {
+    sourceFormats = ['sd', 'hd'].map(format_id => ({ format_id, ext: 'mp4', protocol: 'https' }));
+    const request = telegram();
+    await handleSocialVideo(request);
+    expect(execFile.mock.calls.filter(([, args]) => args.includes('--load-info-json'))).toHaveLength(1);
+    expect(request.sendMedia).toHaveBeenCalledTimes(1);
+});
+
 test('rejects a Facebook redirect to a different host before fetching it', async () => {
     const fetcher = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
         new Response(null, { status: 302, headers: { Location: 'https://example.org/reel/123/' } }),

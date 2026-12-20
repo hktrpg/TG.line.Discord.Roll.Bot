@@ -221,11 +221,13 @@ function matchMetaPost($, code, maxBytes, threads) {
         if (targetId && item.props?.mediaPk === targetId && item.entryPoint?.__dr === 'BarcelonaGeoBlockedErrorRoot.entrypoint') {
             return { kind: 'audienceRestricted' };
         }
-        if (code && (item.code === code || item.shortcode === code)
-            && [1, 2, 8].includes(item.media_type)
-            && (item.image_versions2 || item.video_versions || item.video_dash_manifest || item.carousel_media)) {
+        if (!code || (item.code !== code && item.shortcode !== code)) continue;
+        // A Threads text post can own inline media with a different shortcode. Never follow replies or quotes.
+        const media = threads && item.media_type === 19 ? item.text_post_app_info?.linked_inline_media : item;
+        if ([1, 2, 8].includes(media?.media_type)
+            && (media.image_versions2 || media.video_versions || media.video_dash_manifest || media.carousel_media)) {
             found = true;
-            parts.push(...metaParts(item, maxBytes, threads));
+            parts.push(...metaParts(media, maxBytes, threads));
         }
     }
     return found ? selectPostMedia(parts, threads) : null;

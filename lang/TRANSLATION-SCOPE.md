@@ -24,7 +24,7 @@ Update this file whenever you migrate a module or add lang keys.
 
 - Command prefixes (`.cc`, `bothelp`, etc.) and slash **names** are never translated.
 - User-generated content (character cards, custom replies) does not go through i18n.
-- Welcome message body (`zh-tw`) is bilingual Chinese/English; bilingual `welcome.i18n_guide` is appended. `en` locale stays English-only.
+- Discord and Telegram use compact, localized `welcome.quick_start` cards. Other platforms keep the existing welcome body and language guide.
 - Discord client locale does **not** auto-switch bot replies.
 
 ---
@@ -78,7 +78,7 @@ Loaded at i18n init and merged into the `translation` namespace (keys unchanged,
 | `rollbase` | Basic dice help, multi-roll header, errors, `/rr` error footer | Done |
 | `help` | Main menu, Base help, submenus, about/privacy/link/report, game name | Done (runtime) |
 | `lang` | `.lang` / `/lang` command | Done |
-| `welcome` | Join / first-time messages + `i18n_guide` | Done (zh-tw body bilingual; en English-only; guide bilingual) |
+| `welcome` | Join / first-time messages, `quick_start` and `i18n_guide` | All three locales |
 | `token` | Full help, `.token*` command replies, upload errors, `/token*` slash direct replies | Done |
 | `forward` | `/forward` validation + `.forward` help and all runtime replies | Done |
 | `buttons` | Button labels / empty row padding | Done |
@@ -191,9 +191,10 @@ Loaded at i18n init and merged into the `translation` namespace (keys unchanged,
 
 | Trigger | Content |
 |---------|---------|
-| `guildCreate` | zh-tw join embed + `i18n_guide` |
-| First interaction (slash) | DM first-time message + `i18n_guide` |
-| First bridge command | DM via `newUserChecker` (deduped) |
+| Discord `guildCreate` | Localized Components V2 card with private practice buttons and guide links |
+| First Discord slash or text command | Same practice options in a deduplicated DM |
+| Telegram bot joins, group created, /start or first command | HTML examples and copy buttons in the originating chat and topic |
+| Other platforms | Existing join / first-time body and language guide |
 
 ---
 

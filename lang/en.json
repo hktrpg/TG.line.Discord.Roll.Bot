@@ -87,6 +87,29 @@
     "help": "【🌐 語言 Language】\n╭────── ℹ️ 指令 Commands ──────\n│ .lang          - 顯示本說明\n│                 Show this help\n│ .lang show     - 顯示目前語言\n│                 Show current language\n│ .lang list     - 列出支援語言\n│                 List supported locales\n│ .lang zh-tw    - 設為繁體中文\n│                 Set Traditional Chinese\n│ .lang zh-hans  - 設為簡體中文\n│                 Set Simplified Chinese\n│ .lang en       - 設為英文\n│                 Set English\n│ /lang          - Discord slash 版（同上）\n│                 Discord slash (same as above)\n│\n├────── 行為 Behavior ──────\n│ 【伺服器 Server】\n│ • 需管理員權限 Admin permission required\n│ • 影響此伺服器內所有機器人回覆\n│   Changes bot replies for the whole server\n│ • 不影響其他伺服器或私訊\n│   Does not affect other servers or DMs\n│\n│ 【私訊 DM】\n│ • 任何人可設定 Anyone can set\n│ • 僅影響你與機器人的私訊回覆\n│   Affects only your DMs with the bot\n│ • 不影響任何伺服器／群組\n│   Does not change any server/group language\n│\n│ ※ 指令前綴不變 Prefixes unchanged\n│   （.cc / bothelp / /lang …）\n│ ※ 預設語言 Default：繁體中文 zh-tw\n╰──────────────"
   },
   "welcome": {
+    "quick_start": {
+      "join": "HKTRPG has joined your group. Try a roll!",
+      "first": "Welcome to HKTRPG. Try your first skill check.",
+      "roll": "Roll a percentile die for a result from 1 to 100.",
+      "check": "Try a CoC Spot Hidden check with skill 60. Roll 60 or lower to succeed.",
+      "help": "Browse dice, character sheets and GM tools.",
+      "discord_hint": "Only you see practice results. To roll for the group, send 1D100 in your channel or enter it in the text field of /hk.",
+      "telegram_hint": "Buttons copy a command. Paste and send it to roll.",
+      "telegram_group": "In a group, reply to this message with the command so the bot receives it.",
+      "lang_group": "Group admins can switch replies with .lang zh-tw or .lang zh-hans.",
+      "lang_dm": "Use .lang zh-tw or .lang zh-hans to change only your DM language.",
+      "roll_button": "Try 1D100",
+      "check_button": "Try Spot Hidden",
+      "copy_roll": "Copy 1D100",
+      "copy_check": "Copy cc 60",
+      "guide": "Quick start",
+      "support": "Community",
+      "practice": "Practice result · No campaign record",
+      "practice_failed": "No practice result was available. Press the button to try again.",
+      "next_roll": "For a modifier, type 1d20+5 to add 5 to a d20 roll.",
+      "next_check": "Replace 60 with your skill value, for example cc 45.",
+      "more": "Type bothelp link for more links and ways to support HKTRPG."
+    },
     "join_message": [
       "🎲 Thanks for adding the HKTRPG dice bot!",
       "",

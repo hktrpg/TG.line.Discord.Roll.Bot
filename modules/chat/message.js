@@ -9,6 +9,7 @@ const checkMongodb = require('../db/watchdog.js');
 const timerManager = require('../runtime/timer-manager');
 
 const userCache = new Map();
+const welcomeChecks = new Set();
 const USER_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const USER_CACHE_MAX = 50_000;
 let userCacheClearInterval;
@@ -105,6 +106,11 @@ async function getWelcomeLines(type, locale) {
 
 async function buildWelcomeMessage(type, options = {}) {
     const locale = await resolveWelcomeLocale(options);
+    if (options.botname === 'Discord' || options.botname === 'Telegram') {
+        const { quickStart } = require('./welcome');
+        const data = await quickStart({ ...options, locale, join: type === 'join' });
+        return data.plain;
+    }
     return joinMessages(await getWelcomeLines(type, locale));
 }
 
@@ -124,7 +130,9 @@ async function newUserChecker(userid, botname) {
         .digest('base64');
 
     const cacheKey = `${hash}:${botname}`;
-    if (userCache.has(cacheKey)) return false;
+    // Text and slash handlers can overlap while the first lookup is in flight.
+    if (userCache.has(cacheKey) || welcomeChecks.has(cacheKey)) return false;
+    welcomeChecks.add(cacheKey);
 
     try {
         const user = await schema.firstTimeMessage.findOne({
@@ -148,6 +156,8 @@ async function newUserChecker(userid, botname) {
     } catch (error) {
         console.error('newUserChecker Error:', error);
         return false;
+    } finally {
+        welcomeChecks.delete(cacheKey);
     }
 }
 

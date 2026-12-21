@@ -44,6 +44,7 @@ deferQueue.registerDeliverer('Telegram', async (job, result) => {
 const SIX_MONTH = 30 * 24 * 60 * 60 * 1000 * 6;
 const TGclient = new Bot(process.env.TELEGRAM_CHANNEL_SECRET);
 const newMessage = require('./chat/message');
+const telegramWelcome = require('./chat/telegram-welcome');
 const i18n = require('./i18n/i18n.js');
 const channelKeyword = process.env.TELEGRAM_CHANNEL_KEYWORD || '';
 const MESSAGE_SPLITOR = (/\S+/ig);
@@ -53,6 +54,8 @@ let robotName = ""
 
 const EXPUP = require('./chat/level').EXPUP || function () { };
 const courtMessage = require('./chat/logs').courtMessage || function () { };
+
+telegramWelcome.registerWelcomes(TGclient, newMessage);
 
 TGclient.on('message:text', (ctx) => {
     if (ctx.from?.is_bot) return;
@@ -212,41 +215,10 @@ TGclient.on('message:text', (ctx) => {
             return;
         }
         if (process.env.mongoURL && rplyVal.text && await newMessage.newUserChecker(userid, "Telegram")) {
-            // Send welcome message in the same chat instead of trying to DM the user
-            // Telegram bots cannot initiate conversations with users, so we send welcome in context
-            try {
-                const welcomeMessage = await newMessage.firstTimeMessage({
-                    userid,
-                    groupid,
-                    botname: 'Telegram',
-                    locale
-                });
-                if (welcomeMessage) {
-                    const welcomePayload = {
-                        chat_id: groupid || ctx.chat.id,
-                        text: welcomeMessage,
-                        parse_mode: 'Markdown'
-                    };
-                    if (ctx.message.is_topic_message) {
-                        welcomePayload.message_thread_id = ctx.message.message_thread_id;
-                    }
-                    await TGclient.api.sendMessage(welcomePayload.chat_id, welcomePayload.text, {
-                        message_thread_id: welcomePayload.message_thread_id,
-                        parse_mode: welcomePayload.parse_mode
-                    }).catch((error) => {
-                        // If Markdown fails, try without formatting
-                        if (error.message.includes('parse')) {
-                            return TGclient.api.sendMessage(welcomePayload.chat_id, welcomeMessage, {
-                                message_thread_id: welcomePayload.message_thread_id
-                            });
-                        }
-                        throw error;
-                    });
-                }
-            } catch (error) {
-                console.error("Telegram welcome message error:", error.message);
-                // Don't throw - continue with normal message processing
-            }
+            // Keep first-use onboarding in the originating chat and forum topic.
+            void telegramWelcome.sendWelcome(ctx, { locale }).catch(error => {
+                console.error('[Telegram] first welcome failed', error.error_code || error.name);
+            });
         }
 
         // LevelUp function
@@ -392,26 +364,6 @@ async function nonDice(ctx) {
         console.error('tg 287 nonDice error:', (error && (error.message || error.name)));
     }
 }
-
-
-TGclient.on('message:new_chat_members', async (ctx) => {
-    const botInfo = await TGclient.api.getMe().catch(() => null);
-    const botUsername = robotName || botInfo?.username;
-    if (botUsername && ctx.message.new_chat_member.username == botUsername) {
-        console.log("[Telegram] Telegram joined");
-        const groupid = ctx.chat?.id ? String(ctx.chat.id) : '';
-        SendToId(ctx.chat.id, await newMessage.joinMessage({ groupid, botname: 'Telegram' }));
-    }
-});
-
-TGclient.on('message:group_chat_created', async (ctx) => {
-    const groupid = ctx.chat?.id ? String(ctx.chat.id) : '';
-    SendToId(ctx.chat.id, await newMessage.joinMessage({ groupid, botname: 'Telegram' }));
-});
-TGclient.on('message:supergroup_chat_created', async (ctx) => {
-    const groupid = ctx.chat?.id ? String(ctx.chat.id) : '';
-    SendToId(ctx.chat.id, await newMessage.joinMessage({ groupid, botname: 'Telegram' }));
-});
 
 
 TGclient.on('message:audio', async (ctx) => {

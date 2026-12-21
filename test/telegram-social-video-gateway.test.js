@@ -63,6 +63,7 @@ async function runTelegramCommand(deliver, failUpload = false, text = '.video ' 
         } },
         './chat/telegram-social-video': telegramVideo,
         './chat/message': {},
+        './chat/telegram-welcome': require('../modules/chat/telegram-welcome'),
         './i18n/i18n.js': { resolveLocale: async () => 'zh-tw', createTranslator: () => key => key },
         './chat/level': {},
         './chat/logs': {},

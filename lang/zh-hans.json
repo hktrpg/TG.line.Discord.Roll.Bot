@@ -87,6 +87,29 @@
     "help": "【🌐 语言 Language】\n╭────── ℹ️ 指令 Commands ──────\n│ .lang          - 显示本说明\n│                 Show this help\n│ .lang show     - 显示目前语言\n│                 Show current language\n│ .lang list     - 列出支援语言\n│                 List supported locales\n│ .lang zh-tw    - 设为繁体中文\n│                 Set Traditional Chinese\n│ .lang zh-hans  - 设为简体中文\n│                 Set Simplified Chinese\n│ .lang en       - 设为英文\n│                 Set English\n│ /lang          - Discord slash 版（同上）\n│                 Discord slash (same as above)\n│\n├────── 行为 Behavior ──────\n│ 【伺服器 Server】\n│ • 需管理员权限 Admin permission required\n│ • 影响此伺服器内所有机器人回覆\n│   Changes bot replies for the whole server\n│ • 不影响其他伺服器或私讯\n│   Does not affect other servers or DMs\n│\n│ 【私讯 DM】\n│ • 任何人可设定 Anyone can set\n│ • 仅影响你与机器人的私讯回覆\n│   Affects only your DMs with the bot\n│ • 不影响任何伺服器／群组\n│   Does not change any server/group language\n│\n│ ※ 指令前缀不变 Prefixes unchanged\n│   （.cc / bothelp / /lang …）\n│ ※ 预设语言 Default：繁体中文 zh-tw\n╰──────────────"
   },
   "welcome": {
+    "quick_start": {
+      "join": "HKTRPG 已加入群组，一起掷骰吧！",
+      "first": "欢迎来到 HKTRPG，试试你的第一个检定",
+      "roll": "掷一颗百分骰，结果介于 1 到 100 之间。",
+      "check": "CoC 侦查示例，技能值 60。掷出 60 或以下即成功。",
+      "help": "查看骰式、角色卡及主持工具。",
+      "discord_hint": "练习结果只有你能看见。要让团友看见，请在频道输入 1D100，或在 /hk 的 text 栏填入骰式。",
+      "telegram_hint": "按钮只会复制指令。粘贴并发送才会掷骰。",
+      "telegram_group": "在群里，请回复这条消息并发送指令，让 Bot 收到。",
+      "lang_group": "群组管理员可用 .lang en 或 .lang zh-tw 切换回复语言。",
+      "lang_dm": "用 .lang en 或 .lang zh-tw 切换私聊语言，不会改动群组。",
+      "roll_button": "试掷 1D100",
+      "check_button": "试玩侦查",
+      "copy_roll": "复制 1D100",
+      "copy_check": "复制侦查",
+      "guide": "新手教程",
+      "support": "支持社群",
+      "practice": "练习结果 · 不计入跑团记录",
+      "practice_failed": "未能获取练习结果。请再按一次试掷。",
+      "next_roll": "想加修正值？输入 1d20+5，将掷出的点数加 5。",
+      "next_check": "把 60 换成你的技能值，例如 cc 45。",
+      "more": "输入 bothelp link 查看其他链接及赞助方式。"
+    },
     "join_message": [
       "🎲 感谢你添加了HKTRPG骰子机器人！",
       "🎲 Thanks for adding the HKTRPG dice bot!",

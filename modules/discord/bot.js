@@ -703,6 +703,7 @@ const courtMessage = require('../chat/logs').courtMessage || function () { };
 const newMessage = require('../chat/message');
 const healthMonitor = require('../runtime/health-monitor');
 const timerManager = require('../runtime/timer-manager');
+const discordWelcome = require('./welcome');
 const chatroomRuntime = require('./chatroom-runtime').createChatroomRuntime(client, {
 	isCommand: text => Boolean(exports.analytics.findRollList(text.match(MESSAGE_SPLITOR) || []))
 });
@@ -1215,17 +1216,7 @@ client.on('guildCreate', async guild => {
 			return channel.type === ChannelType.GuildText && channel.permissionsFor(guild.members.me).has(PermissionsBitField.Flags.SendMessages)
 		});
 		if (!channel) return;
-		const welcomeText = await newMessage.joinMessage({
-			groupid: guild.id,
-			botname: 'Discord'
-		});
-		const text = new EmbedBuilder()
-			.setColor('#0099ff')
-			//.setTitle(rplyVal.title)
-			//.setURL('https://discord.js.org/')
-			.setAuthor({ name: 'HKTRPG', url: 'https://www.patreon.com/HKTRPG', iconURL: 'https://user-images.githubusercontent.com/23254376/113255717-bd47a300-92fa-11eb-90f2-7ebd00cd372f.png' })
-			.setDescription(welcomeText)
-		await channel.send({ embeds: [text] });
+		await discordWelcome.sendWelcome(channel, { groupid: guild.id, join: true });
 	} catch (error) {
 		if (error.message === 'Missing Access') return;
 		if (error.message === 'Missing Permissions') return;
@@ -1240,6 +1231,10 @@ client.prependListener('interactionCreate', async message => {
 	try {
 		if (isShuttingDown) return;
 		if (message.user && message.user.bot) return;
+		if (message.isButton?.() && message.customId?.startsWith('hktrpg:welcome:')) {
+			await discordWelcome.handlePractice(message);
+			return;
+		}
 		if (message.isChatInputCommand?.() && message.commandName === 'chatroom') {
 			await chatroomRuntime.handleInteraction(message);
 			return;
@@ -3943,19 +3938,8 @@ async function finalizeDiscordParseResult(message, rplyVal, opts = {}) {
 		flushPendingClusterIpc(pendingClusterIpc);
 		return;
 	}
-	if (process.env.mongoURL) {
-		try {
-			const isNew = await newMessage.newUserChecker(userid, "Discord");
-			if (rplyVal.text && isNew) {
-				SendToId(userid, await newMessage.firstTimeMessage({
-					userid,
-					botname: 'Discord',
-					locale: message._hktrpgLocale
-				}), true);
-			}
-		} catch (error) {
-			console.error(`[Discord Bot] Error in message handling:`, (error && error.name && error.message));
-		}
+	if (rplyVal.text) {
+		void discordWelcome.sendFirstWelcome(client, newMessage, userid, message._hktrpgLocale);
 	}
 
 	if (rplyVal.state) {
@@ -5352,19 +5336,7 @@ async function __handlingInteractionMessage(message) {
 
 				try {
 					const answer = await handlingCommand(message);
-					const slashUserId = message.user?.id;
-					if (slashUserId && process.env.mongoURL) {
-						try {
-							const welcomeText = await newMessage.maybeSendFirstTimeWelcome(slashUserId, 'Discord', {
-								locale: message._hktrpgLocale
-							});
-							if (welcomeText) {
-								SendToId(slashUserId, welcomeText, true);
-							}
-						} catch (welcomeError) {
-							console.error('[Discord Bot] first-time welcome error:', welcomeError.message);
-						}
-					}
+					void discordWelcome.sendFirstWelcome(client, newMessage, message.user?.id, message._hktrpgLocale);
 					if (!answer) {
 						success = true; // Command processed normally but no response
 						return;

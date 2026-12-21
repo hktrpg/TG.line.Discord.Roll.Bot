@@ -84,7 +84,7 @@ Loaded at i18n init and merged into the `translation` namespace (keys unchanged,
 | `buttons` | Button labels / empty row padding | Done |
 | `slash` | Slash description localizations (deploy via `ds-deploy-commands`) | Partial (all major commands have `slash.*` keys; JS `setDescription` stays zh default) |
 | `discord` | `discord_bot.js` UI strings (export, edit, character buttons, story poll, webhook/me, request-rolling buttons, stats, shards, dark roll) | Done (runtime) |
-| `init` | Initiative tracker (`.in` / `.init`) | Done |
+| `init` | Initiative tracker (`.in` / `.init`), duplicate tables and unconfirmed writes | Done |
 | `advroll` | Advanced roll `.ca` help, D66/D66s/D66n, `.int`, 5B10/5U10 output, error footer, slash `/ca` `/int` validation | Partial (slash descriptions zh-tw) |
 | `request_rolling` | `.re` full help + game_name | Done (runtime) |
 | `ddr` | Dark-roll GM `.drgm` + dr/ddr/dddr | Done (runtime; full help en) |

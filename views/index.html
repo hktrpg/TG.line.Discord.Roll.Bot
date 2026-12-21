@@ -3227,6 +3227,8 @@
                     // 個人小屋：本地顯示；骰組打 /api/local（Worker 離線 deferred 時背景重試，不鎖 UI）
                     if (chatroomManager.currentRoom === CONFIG.PERSONAL_ROOM) {
                         const userName = nameInput.value;
+                        const room = CONFIG.PERSONAL_ROOM;
+                        const version = personalStorage.version(room);
                         const userMessage = {
                             time: new Date(),
                             msg: '\n' + plainMsg,
@@ -3252,6 +3254,7 @@
                             let data = { message: '' };
                             try {
                                 while (Date.now() - started < maxWaitMs) {
+                                    if (version !== personalStorage.version(room)) return;
                                     const res = await fetch(`/api/local?msg=${msgQ}&lang=${lang}`);
                                     data = await res.json().catch(() => ({ message: '' }));
                                     if (!data || !data.deferred) break;
@@ -3266,12 +3269,19 @@
                             const parts = reply.match(/[\s\S]{1,2000}/g) || [];
                             const baseTime = Date.now();
                             for (let i = 0; i < parts.length; i++) {
-                                await uiManager.addMessageToBox({
+                                // A reply belongs to its originating history, even while another room is open.
+                                if (version !== personalStorage.version(room)) return;
+                                const answer = {
                                     time: new Date(baseTime + 1 + i),
                                     msg: parts[i],
                                     name: 'HKTRPG -> ' + userName,
-                                    roomNumber: CONFIG.PERSONAL_ROOM
-                                });
+                                    roomNumber: room
+                                };
+                                if (chatroomManager.currentRoom === room) {
+                                    await uiManager.addMessageToBox(answer);
+                                } else {
+                                    personalStorage.append(room, answer, state.max_record);
+                                }
                             }
                         })();
 
@@ -4715,6 +4725,13 @@
 
         // 個人小屋本地儲存
         const personalStorage = {
+            // The in-memory counter covers blocked storage. The marker invalidates other open tabs.
+            generation: 0,
+            version: (room) => {
+                let marker = '';
+                try { marker = localStorage.getItem('chatRoomCleared_' + room) || ''; } catch {}
+                return personalStorage.generation + '/' + marker;
+            },
             key: (room) => `chatRoomMessages_${room}`,
             load: (room) => {
                 try {
@@ -4733,6 +4750,8 @@
                 personalStorage.saveAll(room, arr);
             },
             clear: (room) => {
+                personalStorage.generation++;
+                try { localStorage.setItem('chatRoomCleared_' + room, String(Date.now())); } catch {}
                 try { localStorage.removeItem(personalStorage.key(room)); } catch {}
             }
         };

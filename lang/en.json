@@ -2584,6 +2584,8 @@
     "remove_success": "Removed initiative for {{name}}",
     "remove_not_found": "No initiative entry for {{name}}",
     "clear_success": "Cleared initiative for this group",
+    "duplicate_tables": "Multiple older initiative tables exist for this channel. No changes were made. Contact HKTRPG support to reconcile them.",
+    "write_unconfirmed": "Could not confirm the update. Use .init to check the roster and turn order before retrying.",
     "clear_not_found": "No initiative table for this group",
     "table_not_found": "No initiative table. Type .init help for usage.",
     "update_failed": "Failed to update initiative:\n{{error}}",

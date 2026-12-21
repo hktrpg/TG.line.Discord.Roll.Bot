@@ -105,3 +105,57 @@ test('acknowledgement timeout preserves text and reports an uncertain result', a
     expect(msgInput.value).toBe('typed message');
     expect(context.alert).toHaveBeenCalledWith('roll_send_unconfirmed');
 });
+
+const storageStart = html.indexOf('const personalStorage = {');
+const storageEnd = html.indexOf('const sidebarManager =', storageStart);
+const storageScript = new vm.Script(html.slice(storageStart, storageEnd) + '\nthis.personalStorage = personalStorage;');
+
+function personalClient() {
+    const client = makeClient();
+    const { context } = client;
+    const store = new Map();
+    let finish;
+    context.localStorage = {
+        getItem: key => store.get(key),
+        setItem: (key, value) => store.set(key, value),
+        removeItem: key => store.delete(key)
+    };
+    storageScript.runInNewContext(context);
+    context.chatroomManager.currentRoom = 'personal';
+    context.uiManager.addMessageToBox = jest.fn();
+    context.fetch = jest.fn(() => new Promise(resolve => { finish = message => resolve({ json: async () => ({ message }) }); }));
+    return { ...client, finish: async message => { finish(message); await new Promise(resolve => setImmediate(resolve)); } };
+}
+
+test('late private replies stay in personal history after switching rooms', async () => {
+    const { context, submit, finish } = personalClient();
+    await submit();
+    context.chatroomManager.currentRoom = 'public';
+    await finish('private answer');
+    expect(context.uiManager.addMessageToBox).toHaveBeenCalledTimes(1);
+    expect(context.personalStorage.load('personal').map(m => m.msg)).toEqual(['private answer']);
+});
+
+test('clearing personal history invalidates pending answers but not future rolls', async () => {
+    const { context, submit, finish, msgInput } = personalClient();
+    await submit();
+    context.personalStorage.clear('personal');
+    await finish('stale answer');
+    expect(context.uiManager.addMessageToBox).toHaveBeenCalledTimes(1);
+    expect(context.personalStorage.load('personal')).toEqual([]);
+    msgInput.value = '1d100';
+    await submit();
+    await finish('new answer');
+    expect(context.uiManager.addMessageToBox).toHaveBeenLastCalledWith(expect.objectContaining({ msg: 'new answer' }));
+});
+
+test('a clear in a second tab invalidates a pending answer even after switching rooms', async () => {
+    const { context, submit, finish } = personalClient();
+    await submit();
+    context.chatroomManager.currentRoom = 'public';
+    const second = { localStorage: context.localStorage };
+    storageScript.runInNewContext(second);
+    second.personalStorage.clear('personal');
+    await finish('stale answer');
+    expect(context.personalStorage.load('personal')).toEqual([]);
+});

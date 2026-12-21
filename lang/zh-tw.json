@@ -2569,6 +2569,8 @@
     "remove_success": "已移除 {{name}} 的先攻值",
     "remove_not_found": "找不到{{name}} 的先攻值",
     "clear_success": "已移除這群組的先攻值",
+    "duplicate_tables": "此頻道有多份舊先攻表，已保留原資料。請聯絡 HKTRPG 支援人員核對後再操作。",
+    "write_unconfirmed": "無法確認先攻表是否已更新。請先輸入 .init 核對名單及行動次序，再決定是否重試。",
     "clear_not_found": "找不到這群組的先攻表",
     "table_not_found": "找不到先攻表, 如有疑問, 可以輸入.init help 觀看說明",
     "update_failed": "先攻表更新失敗，\n{{error}}",

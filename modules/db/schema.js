@@ -385,6 +385,7 @@ if (process.env.mongoURL) {
     }));
 
     models.init = mongoose.model('init', new Schema({
+        revision: String,
         groupID: { type: String, index: true },
         active: { type: Boolean, default: false },
         turn: { type: Number, default: 0 },

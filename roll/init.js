@@ -2,14 +2,12 @@
 if (!process.env.mongoURL) {
     return;
 }
-const math = require('mathjs')
+const { createHash, randomUUID } = require('node:crypto');
+const math = require('mathjs');
 const { SlashCommandBuilder } = require('discord.js');
 const schema = require('../modules/db/schema.js');
 const { getT, resolveHelp, resolveGameName } = require('../modules/i18n/roll-i18n.js');
 const rollDice = require('./rollbase').rollDiceCommand;
-const convertRegex = function (str) {
-    return str.replaceAll(/([.?*+^$[\\]|(){}|-])/g, String.raw`\$1`);
-};
 const gameName = function (params = {}) {
     return resolveGameName(params, 'init.game_name', '【先攻表功能】 .in (remove clear reroll help) .init');
 }
@@ -29,232 +27,178 @@ const initialize = function () {
     return;
 }
 
-const rollDiceCommand = async function ({
-    inputStr,
-    mainMsg,
-    groupid,
-    displaynameDiscord,
-    botname,
-    displayname,
-    channelid,
-    locale,
-    t
-}) {
-    const i18nParams = { locale, t };
-    const translate = getT(i18nParams);
-    let temp;
-    let result;
-    let objIndex;
-    let name = inputStr.replace(mainMsg[0], '').replace(mainMsg[1], '').replace(/^\s+/, '') || displaynameDiscord || displayname || 'Sad';
-    let rply = {
-        default: 'on',
-        type: 'text',
-        text: ''
-    };
-    if ((/^help$/i.test(mainMsg[1])) && /^[.]in|[.]init$/i.test(mainMsg[0])) {
-        rply.text = await getHelpMessage(i18nParams);
-        rply.quotes = true;
-        if (botname == "Line")
-            rply.text += translate('init.line_friend_hint');
-        return rply;
-    }
-    if (!groupid && mainMsg[1]) {
-        rply.text = translate('init.group_only');
-        return rply;
-    }
-    switch (true) {
-        case /(^[.]in$)/i.test(mainMsg[0]) && /^remove$/i.test(mainMsg[1]):
-            temp = await schema.init.updateOne({
-                "groupID": channelid || groupid
-            }, {
-                $pull: {
-                    "list": {
-                        "name": {
-                            $regex: new RegExp('^' + convertRegex(name) + '$', "i")
-                        }
-                    }
-                }
-            })
-            rply.text = (temp && temp.modifiedCount)
-                ? translate('init.remove_success', { name })
-                : translate('init.remove_not_found', { name });
-            return rply;
-        case /(^[.]in$)/i.test(mainMsg[0]) && /^clear$/i.test(mainMsg[1]):
-            temp = await schema.init.deleteOne({
-                "groupID": channelid || groupid
-            })
-            rply.text = (temp) ? translate('init.clear_success') : translate('init.clear_not_found');
-            return rply;
-        case /(^[.]in$)/i.test(mainMsg[0]) && /^reroll$/i.test(mainMsg[1]):
-            temp = await schema.init.findOne({
-                "groupID": channelid || groupid
-            });
-            if (!temp) {
-                rply.text = translate('init.table_not_found');
-                return rply;
-            }
-            for (let i = 0; i < temp.list.length; i++) {
-                temp.list[i].result = await countInit(temp.list[i].formula);
-            }
-            try {
-                await temp.save();
-            } catch (error) {
-                rply.text = translate('init.update_failed', { error });
-                return rply;
-            }
-            rply.text = await showInit(temp, i18nParams)
-            return rply;
-        case /(^[.]in$)/i.test(mainMsg[0]) && /^[+-/*]\d+/i.test(mainMsg[1]):
-            temp = await schema.init.findOne({
-                "groupID": channelid || groupid
-            });
-            if (!temp) {
-                rply.text = translate('init.table_not_found');
-                return rply;
-            }
-            objIndex = temp.list.findIndex((obj => obj.name.toLowerCase() == name.toLowerCase()));
-            if (objIndex == -1) {
-                rply.text = translate('init.char_not_found', { name });
-                return rply;
-            }
-            temp.list[objIndex].result = math.evaluate(temp.list[objIndex].result + mainMsg[1])
-            try {
-                await temp.save();
-            } catch (error) {
-                rply.text = translate('init.update_failed', { error });
-                return rply;
-            }
-            rply.text = translate('init.stat_updated', { name: temp.list[objIndex].name, action: mainMsg[1] });
-            rply.text += '\n' + translate('init.current_init', { value: temp.list[objIndex].result });
-            return rply;
-        case /(^[.]in$)/i.test(mainMsg[0]) && /^\w+/i.test(mainMsg[1]):
-            result = await countInit(mainMsg[1]);
-            if (!result) {
-                rply.text = translate('init.add_hint');
-                return rply;
-            }
-            temp = await schema.init.findOne({
-                "groupID": channelid || groupid,
-            });
-            if (!temp) {
-                temp = new schema.init({
-                    "groupID": channelid || groupid,
-                    list: [{
-                        name: name,
-                        result: Number(result),
-                        formula: mainMsg[1]
-                    }]
-                });
-                try {
-                    await temp.save();
-                } catch (error) {
-                    rply.text = translate('init.update_failed', { error });
-                    console.error('init #154 mongoDB error:', error.name, error.reason)
-                    return rply;
-                }
-                rply.text = translate('init.init_value', { name, value: Number(result) });
-                return rply;
-            }
-            objIndex = temp.list.some((obj => obj.name.toLowerCase() == name.toLowerCase())) ? temp.list.findIndex((obj => obj.name.toLowerCase() == name.toLowerCase())) : temp.list.length || 0;
-            temp.list.set(Number(objIndex), {
-                name: (temp.list[objIndex] && temp.list[objIndex].name) || name,
-                result: Number(result),
-                formula: mainMsg[1]
-            });
-            try {
-                await temp.save();
-            } catch (error) {
-                rply.text = translate('init.update_failed', { error });
-                return rply;
-            }
-            rply.text = translate('init.init_value', { name: temp.list[objIndex].name, value: Number(result) });
-            return rply;
+// Use the same order for display and turn selection. Stable ties retain registration order.
+function initiativeOrder(table) {
+    return [...table.list].sort((a, b) => b.result - a.result);
+}
 
-        case /(^[.]init$)/i.test(mainMsg[0]):
-            temp = await schema.init.findOne({ "groupID": channelid || groupid });
-            if (!temp) {
-                rply.text = translate('init.empty_table');
-                return rply;
-            }
-            if (/^start$/i.test(mainMsg[1]) || /^next$/i.test(mainMsg[1]) && !temp.active) {
-                temp.active = true;
-                temp.turn = 0;
-                temp.round = 1;
-                await temp.save();
-            } else if (/^next$/i.test(mainMsg[1]) && temp.active) {
-                temp.turn++;
-                if (temp.turn >= temp.list.length) {
-                    temp.turn = 0;
-                    temp.round++;
-                }
-                await temp.save();
-            } else if (/^end$/i.test(mainMsg[1])) {
-                temp.active = false;
-                await temp.save();
-                rply.text = translate('init.combat_end');
-                return rply;
-            } else if (/^round$/i.test(mainMsg[1])) {
-                const newRound = Number.parseInt(mainMsg[2], 10);
-                if (!Number.isNaN(newRound) && newRound > 0) {
-                    temp.round = newRound;
-                    await temp.save();
-                    rply.text = translate('init.round_updated', {
-                        round: newRound,
-                        table: await showInit(temp, i18nParams)
-                    });
-                } else {
-                    rply.text = translate('init.invalid_round');
-                }
-                return rply;
-            } else if (/^stats$/i.test(mainMsg[1])) {
-                const characterName = mainMsg[2];
-                if (!characterName) {
-                    rply.text = translate('init.name_required');
-                    return rply;
-                }
-                const status = mainMsg[3];
-                const charIndex = temp.list.findIndex(c => c.name === characterName);
-                if (charIndex !== -1) {
-                    temp.list[charIndex].status = status;
-                    await temp.save();
-                    const table = await showInit(temp, i18nParams);
-                    if (status) {
-                        rply.text = translate('init.status_updated', { name: characterName, status, table });
-                    } else {
-                        rply.text = translate('init.status_cleared', { name: characterName, table });
-                    }
-                } else {
-                    rply.text = translate('init.char_not_found', { name: characterName });
-                }
-                return rply;
-            } else if (mainMsg[1]) {
-                const charIndex = temp.list.findIndex(c => c.name === mainMsg[1]);
-                if (charIndex !== -1) {
-                    temp.turn = charIndex;
-                    await temp.save();
-                } else {
-                    rply.text = translate('init.char_not_found', { name: mainMsg[1] });
-                    return rply;
-                }
-            }
-            rply.text = await showInit(temp, i18nParams);
-            return rply;
-        case /(^[.]initn$)/i.test(mainMsg[0]):
-            temp = await schema.init.findOne({
-                "groupID": channelid || groupid
-            }).lean();
-            if (!temp) {
-                rply.text = translate('init.table_not_found');
-                return rply;
-            }
-            rply.text = await showInitn(temp, i18nParams)
-            return rply;
-
-        default:
-            break;
+function changeRoster(table, mutate) {
+    const before = initiativeOrder(table);
+    const current = before[table.turn] || before[0];
+    mutate();
+    if (!table.active || !current) return;
+    const after = initiativeOrder(table);
+    if (after.length === 0) {
+        table.active = false;
+        table.turn = 0;
+        return;
+    }
+    // An edit keeps the same entry object. Removing the actor passes play to its successor.
+    const index = after.indexOf(current);
+    if (index !== -1) {
+        table.turn = index;
+    } else if (table.turn < after.length) {
+        table.turn = after.indexOf(before[table.turn + 1]);
+    } else {
+        table.turn = 0;
+        table.round++;
     }
 }
 
+const MAX_WRITE_ATTEMPTS = 12;
+
+// The built-in unique _id index protects first registration, even with autoIndex disabled.
+// Legacy tables keep their existing IDs. A new revision per write also distinguishes a
+// cleared and recreated table from a pending write against its previous incarnation.
+async function persistTable(table, clear) {
+    const { _id, groupID, revision, list, turn, round, active } = table;
+    const match = { _id, groupID, revision: revision ?? null };
+    if (clear) {
+        const result = await schema.init.deleteOne(match);
+        return result.deletedCount === 1;
+    }
+    const fields = { list, turn, round, active, revision: randomUUID() };
+    if (_id) {
+        const result = await schema.init.updateOne(match, { $set: fields }, { runValidators: true });
+        return result.matchedCount === 1;
+    }
+    const id = createHash('sha256').update('initiative:' + groupID).digest('hex').slice(0, 24);
+    try {
+        await schema.init.create({ _id: id, groupID, ...fields });
+        return true;
+    } catch (error) {
+        if (error.code === 11_000) return false;
+        throw error;
+    }
+}
+
+async function rollDiceCommand(params) {
+    const { groupid, channelid, locale, t, mainMsg, botname } = params;
+    const i18nParams = { locale, t };
+    const translate = getT(i18nParams);
+    const reply = text => ({ default: 'on', type: 'text', text });
+    if (/^help$/i.test(mainMsg[1]) && /^\.in(?:it)?$/i.test(mainMsg[0])) {
+        const help = await getHelpMessage(i18nParams);
+        return { ...reply(help + (botname === 'Line' ? translate('init.line_friend_hint') : '')), quotes: true };
+    }
+    if (!groupid && mainMsg[1]) return reply(translate('init.group_only'));
+    const groupID = String(channelid || groupid || '');
+    const rolls = new Map();
+    // Replaying a write conflict must never reroll the player's dice.
+    function rollOnce(key, formula) {
+        if (!rolls.has(key)) rolls.set(key, countInit(formula));
+        return rolls.get(key);
+    }
+    try {
+        for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt++) {
+            const tables = await schema.init.find({ groupID }).limit(2).lean();
+            if (tables.length > 1) return reply(translate('init.duplicate_tables'));
+            const table = tables[0] || { groupID, list: [], active: false, turn: 0, round: 0 };
+            const action = await applyCommand(table, params, translate, rollOnce);
+            if (!action.write || await persistTable(table, action.clear)) return reply(action.text);
+        }
+    } catch (error) {
+        console.error('[Initiative] command failed', error.name, error.code);
+    }
+    return reply(translate('init.write_unconfirmed'));
+}
+
+async function applyCommand(table, params, translate, rollOnce) {
+    const { mainMsg, displaynameDiscord, displayname, locale, t } = params;
+    const i18nParams = { locale, t };
+    const command = mainMsg[0].toLowerCase();
+    const arg = mainMsg[1] || '';
+    const name = mainMsg.slice(2).join(' ').trim() || displaynameDiscord || displayname || 'Sad';
+    const read = text => ({ text });
+    const save = text => ({ text, write: true });
+    const show = () => showInit(table, i18nParams);
+
+    if (command === '.in') {
+        const entry = table.list.find(c => c.name.toLowerCase() === name.toLowerCase());
+        if (/^clear$/i.test(arg)) {
+            if (!table._id) return read(translate('init.clear_not_found'));
+            return { ...save(translate('init.clear_success')), clear: true };
+        }
+        if (/^remove$/i.test(arg)) {
+            if (!entry) return read(translate('init.remove_not_found', { name }));
+            changeRoster(table, () => table.list.splice(table.list.indexOf(entry), 1));
+            return save(translate('init.remove_success', { name }));
+        }
+        if (/^reroll$/i.test(arg)) {
+            if (table.list.length === 0) return read(translate('init.table_not_found'));
+            const scores = await Promise.all(table.list.map(c => rollOnce(c._id + ':' + c.formula, c.formula)));
+            if (scores.some(value => value == null || !Number.isFinite(Number(value)))) return read(translate('init.add_hint'));
+            changeRoster(table, () => {
+                for (const [index, character] of table.list.entries()) character.result = Number(scores[index]);
+            });
+            return save(show());
+        }
+        if (/^[+*/-]\d+/.test(arg)) {
+            if (!table._id) return read(translate('init.table_not_found'));
+            if (!entry) return read(translate('init.char_not_found', { name }));
+            changeRoster(table, () => { entry.result = math.evaluate(entry.result + arg); });
+            return save(translate('init.stat_updated', { name: entry.name, action: arg })
+                + '\n' + translate('init.current_init', { value: entry.result }));
+        }
+        const score = /^\w+/.test(arg) ? await rollOnce('registration', arg) : null;
+        if (score == null || !Number.isFinite(Number(score))) return read(translate('init.add_hint'));
+        const result = Number(score);
+        changeRoster(table, () => {
+            if (entry) Object.assign(entry, { result, formula: arg });
+            else table.list.push({ name, result, formula: arg });
+        });
+        return save(translate('init.init_value', { name: entry?.name || name, value: result }));
+    }
+
+    if (command === '.initn') {
+        return read(table.list.length > 0 ? showInitn(table, i18nParams) : translate('init.table_not_found'));
+    }
+    if (table.list.length === 0) return read(translate('init.empty_table'));
+    if (!arg) return read(show());
+    if (/^start$/i.test(arg) || (/^next$/i.test(arg) && !table.active)) {
+        table.active = true;
+        table.turn = 0;
+        table.round = 1;
+    } else if (/^next$/i.test(arg)) {
+        table.turn = (table.turn + 1) % table.list.length;
+        if (table.turn === 0) table.round++;
+    } else if (/^end$/i.test(arg)) {
+        table.active = false;
+        return save(translate('init.combat_end'));
+    } else if (/^round$/i.test(arg)) {
+        const round = Number.parseInt(mainMsg[2], 10);
+        if (!(round > 0)) return read(translate('init.invalid_round'));
+        table.round = round;
+        return save(translate('init.round_updated', { round, table: show() }));
+    } else if (/^stats$/i.test(arg)) {
+        const characterName = mainMsg[2];
+        if (!characterName) return read(translate('init.name_required'));
+        const character = table.list.find(c => c.name === characterName);
+        if (!character) return read(translate('init.char_not_found', { name: characterName }));
+        const status = mainMsg[3];
+        character.status = status;
+        return save(translate(status ? 'init.status_updated' : 'init.status_cleared',
+            { name: characterName, status, table: show() }));
+    } else {
+        const target = mainMsg.slice(1).join(' ').trim();
+        const index = initiativeOrder(table).findIndex(c => c.name.toLowerCase() === target.toLowerCase());
+        if (index === -1) return read(translate('init.char_not_found', { name: target }));
+        if (!table.active) table.round = 1;
+        table.active = true;
+        table.turn = index;
+    }
+    return save(show());
+}
 
 async function countInit(num) {
     let result;
@@ -262,48 +206,46 @@ async function countInit(num) {
         mainMsg: [num]
     })
     if (temp && temp.text) {
-        result = temp.text.match(/[+-]?([0-9]*[.])?[0-9]+$/)[0];
+        result = temp.text.match(/[+-]?([0-9]*[.])?[0-9]+$/)?.[0];
     } else if (/^[+-]?([0-9]*[.])?[0-9]+$/.test(num)) {
         result = num;
     }
     return result;
 }
 
-async function showInit(doc, i18nParams = {}) {
+function showInit(doc, i18nParams = {}) {
     const translate = getT(i18nParams);
-    doc.list.sort(function (a, b) {
-        return b.result - a.result;
-    });
+    const list = initiativeOrder(doc);
 
     if (!doc.active) {
         let result = translate('init.table_title') + '\n';
-        for (let i = 0; i < doc.list.length; i++) {
-            if (i == doc.list.length - 1) {
+        for (let i = 0; i < list.length; i++) {
+            if (i == list.length - 1) {
                 result += "└ ";
             } else if (i == 0) {
                 result += "┌ ";
             } else {
                 result += "├ ";
             }
-            result += doc.list[i].name + ' - ' + doc.list[i].result + '\n';
+            result += list[i].name + ' - ' + list[i].result + '\n';
         }
         result += translate('init.table_start_hint');
         return result;
     }
 
     let result = translate('init.round_header', { round: doc.round }) + '\n';
-    for (let i = 0; i < doc.list.length; i++) {
+    for (let i = 0; i < list.length; i++) {
         let isCurrentTurn = i === doc.turn;
-        if (i == doc.list.length - 1) {
+        if (i == list.length - 1) {
             result += "└ ";
         } else if (i == 0) {
             result += "┌ ";
         } else {
             result += "├ ";
         }
-        result += doc.list[i].name + ' - ' + doc.list[i].result;
-        if (doc.list[i].status) {
-            result += ` (${doc.list[i].status})`;
+        result += list[i].name + ' - ' + list[i].result;
+        if (list[i].status) {
+            result += ` (${list[i].status})`;
         }
         if (isCurrentTurn) {
             result += ' ◀';
@@ -313,14 +255,12 @@ async function showInit(doc, i18nParams = {}) {
     result += translate('init.command_hint');
     return result;
 }
-async function showInitn(doc, i18nParams = {}) {
+function showInitn(doc, i18nParams = {}) {
     const translate = getT(i18nParams);
     let result = translate('init.table_title_asc') + '\n';
-    doc.list.sort(function (a, b) {
-        return a.result - b.result;
-    });
-    for (let i = 0; i < doc.list.length; i++) {
-        if (i == doc.list.length - 1) {
+    const list = [...doc.list].sort((a, b) => a.result - b.result);
+    for (let i = 0; i < list.length; i++) {
+        if (i == list.length - 1) {
             result += "└ ";
         } else
             if (i == 0) {
@@ -329,7 +269,7 @@ async function showInitn(doc, i18nParams = {}) {
                 result += "├ ";
             }
 
-        result += doc.list[i].name + ' - ' + doc.list[i].result + '\n';
+        result += list[i].name + ' - ' + list[i].result + '\n';
     }
     return result;
 }

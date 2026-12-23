@@ -24,7 +24,7 @@ Update this file whenever you migrate a module or add lang keys.
 
 - Command prefixes (`.cc`, `bothelp`, etc.) and slash **names** are never translated.
 - User-generated content (character cards, custom replies) does not go through i18n.
-- Discord and Telegram use compact, localized `welcome.quick_start` cards. Other platforms keep the existing welcome body and language guide.
+- Discord and Telegram format the same `welcome.join_message`, `welcome.first_time_message` and `welcome.i18n_guide` as the other platforms. `welcome.quick_start` supplies button labels and usage hints.
 - Discord client locale does **not** auto-switch bot replies.
 
 ---

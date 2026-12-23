@@ -1,16 +1,35 @@
 'use strict';
-const { quickStart, COMMANDS } = require('./welcome');
+const { quickStart, COMMANDS, renderLines } = require('./welcome');
 
 const escapeHtml = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
-function buildCard({ title, language, copy, guide, support }, group) {
+const link = (label, url) => '<a href="' + escapeHtml(url).replaceAll('"', '&quot;') + '">' + escapeHtml(label) + '</a>';
+const heading = title => '<b>' + escapeHtml(title) + '</b>';
+const code = cmd => '<code>' + escapeHtml(cmd) + '</code>';
+const fold = body => '<blockquote expandable>' + body + '</blockquote>';
+
+function buildCard({ sections, copy }, group) {
+    const { greeting, intro, commands, features, links, notes, language } = sections;
     const lines = [
-        '<b>🎲 ' + escapeHtml(title) + '</b>',
-        ...Object.entries(COMMANDS).map(([key, cmd]) => '<code>' + cmd + '</code>  ' + escapeHtml(copy[key])),
+        heading(greeting.join('\n')),
+        '', heading(intro.title), renderLines(intro, link, escapeHtml),
+        '', heading(commands.title),
+        ...Object.entries(COMMANDS).map(([key, cmd], index) => {
+            const label = commands.lines[index].slice(0, -cmd.length);
+            return escapeHtml(label) + code(cmd) + '\n' + escapeHtml(copy[key]);
+        }),
         '', escapeHtml(copy.telegram_hint)
     ];
     if (group) lines.push(escapeHtml(copy.telegram_group));
-    lines.push('<blockquote expandable>' + escapeHtml(language) + '\n' + escapeHtml(copy.more) + '</blockquote>');
+    lines.push(
+        '', heading(features.title),
+        fold(renderLines(features, link, line => line.startsWith('•') ? escapeHtml(line) : heading(line))),
+        '', heading(links.title), renderLines(links, link, escapeHtml),
+        '', heading(notes.title), fold(renderLines(notes, link, escapeHtml)),
+        '', heading(language.title),
+        // Keep code entities outside expandable quotes.
+        fold(escapeHtml(copy.syntax) + '\n' + escapeHtml(language.lines.join('\n')))
+    );
     return {
         text: lines.join('\n'),
         options: {
@@ -20,9 +39,9 @@ function buildCard({ title, language, copy, guide, support }, group) {
                 inline_keyboard: [
                     [
                         { text: copy.copy_roll, copy_text: { text: COMMANDS.roll }, style: 'primary' },
-                        { text: copy.copy_check, copy_text: { text: COMMANDS.check } }
+                        { text: copy.copy_multi, copy_text: { text: COMMANDS.multi } }
                     ],
-                    [{ text: copy.guide, url: guide }, { text: copy.support, url: support }]
+                    [{ text: copy.copy_help, copy_text: { text: COMMANDS.help } }]
                 ]
             }
         }
@@ -33,6 +52,7 @@ async function sendWelcome(ctx, { join = false, locale } = {}) {
     const groupid = ctx.chat.type === 'private' ? '' : String(ctx.chat.id);
     const topic = ctx.message?.is_topic_message ? { message_thread_id: ctx.message.message_thread_id } : {};
     const data = await quickStart({ join, locale, groupid, userid: ctx.from?.id });
+    if (!data.sections) return ctx.api.sendMessage(ctx.chat.id, data.plain, topic);
     const card = buildCard(data, Boolean(groupid));
     try {
         return await ctx.api.sendMessage(ctx.chat.id, card.text, { ...topic, ...card.options });

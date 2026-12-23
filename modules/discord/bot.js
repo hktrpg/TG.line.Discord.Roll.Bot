@@ -1232,7 +1232,7 @@ client.prependListener('interactionCreate', async message => {
 		if (isShuttingDown) return;
 		if (message.user && message.user.bot) return;
 		if (message.isButton?.() && message.customId?.startsWith('hktrpg:welcome:')) {
-			await discordWelcome.handlePractice(message);
+			await discordWelcome.handleButton(message);
 			return;
 		}
 		if (message.isChatInputCommand?.() && message.commandName === 'chatroom') {

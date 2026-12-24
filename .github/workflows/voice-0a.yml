@@ -1,0 +1,36 @@
+name: Voice 0A offline ARM64
+on:
+  pull_request:
+    paths:
+      - 'scripts/voice-0a/**'
+      - 'test/voice/**'
+      - '.github/workflows/voice-0a.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+      - name: Install media tools and isolated dependencies
+        working-directory: scripts/voice-0a
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          npm ci --no-fund --no-audit
+      - name: Check local DAVE, Opus, FFmpeg and the receiver without a Discord login
+        working-directory: scripts/voice-0a
+        run: |
+          test "$(node -p process.arch)" = arm64
+          node offline.js --preflight
+          node sdk-check.js

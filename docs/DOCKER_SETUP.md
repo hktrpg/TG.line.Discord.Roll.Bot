@@ -11,10 +11,18 @@ Also see [roll-worker.md](./roll-worker.md) for Gateway / Primary / Standby nami
 
 Paste a public Facebook Reel or post, Instagram Reel or post, Threads post, X
 video post, or TikTok video. HKTRPG replies in the same chat, topic or channel.
-It processes the first supported link. For Facebook, Instagram and Threads it
-chooses the first playable video attached to the main post, or up to four attached
-images when the post has no video. Facebook cards attached to the main post
-can supply a preview image. Replies and quoted posts are ignored.
+It processes the first supported link. Instagram photo carousels include all
+photos in post order, up to 20. A link with `?img_index=13` still selects the
+whole post. Mixed Instagram carousels preserve photos and playable videos
+in order within the existing combined media budget. Facebook and Threads
+retain their four-item album limit. Facebook cards attached to the main
+post can supply a preview image. Replies and quoted posts are ignored.
+
+The bot prepares the photos before sending them in batches of up to ten,
+splitting earlier if needed to fit the platform's byte budget. A 20-photo
+post that fits in two batches uses one quota slot. If a later batch fails,
+the bot reports how many items the platform confirmed, keeps the command
+and counts the request once. Retrying starts from the first item.
 
 1. Install the project dependencies with `corepack yarn install --frozen-lockfile`
    or build the Docker image. This installs the gateway's private copies of

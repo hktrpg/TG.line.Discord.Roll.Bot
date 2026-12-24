@@ -216,3 +216,27 @@ test('Telegram sends the photo and video in one album with one caption', async (
     expect(calls[0].payload.media[1].caption).toBeUndefined();
     expect(calls[0].payload.message_thread_id).toBe(10);
 });
+
+test('Telegram keeps a ten-photo batch and the single remaining photo in the same topic, mentioning the sender once', async () => {
+    const link = 'https://www.instagram.com/p/example/';
+    const attachments = Array.from({ length: 11 }, (_, i) => ({ file: i + '.jpg', contentType: 'image/jpeg' }));
+    const signal = AbortSignal.timeout(5000);
+    const { calls, result } = await runTelegramCommand(async input => {
+        await input.sendMedia({
+            attachments: attachments.slice(0, 10), url: link, batch: { start: 1, end: 10, total: 11, photos: true }, signal,
+        });
+        await input.sendMedia({
+            attachments: attachments.slice(10), url: link, batch: { start: 11, end: 11, total: 11, photos: true }, signal,
+        });
+    });
+    expect(result.status).toBe('fulfilled');
+    expect(calls.map(call => call.method)).toEqual(['sendMediaGroup', 'sendPhoto']);
+    expect(calls.map(call => call.payload.message_thread_id)).toEqual([10, 10]);
+    const { media } = calls[0].payload;
+    expect(media).toHaveLength(10);
+    expect(media[0].caption).toBe('@TestSender 已下載第 1 至 10 張相片（共 11 張）\n' + link);
+    expect(media[0].caption_entities[0].type).toBe('text_mention');
+    expect(media[1].caption).toBeUndefined();
+    expect(calls[1].payload.caption).toBe('已下載第 11 張相片（共 11 張）\n' + link);
+    expect(calls[1].payload.caption_entities).toEqual([]);
+});

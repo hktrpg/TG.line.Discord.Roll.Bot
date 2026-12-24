@@ -54,13 +54,13 @@ function createTelegramVideoRequest(ctx) {
     const input = socialVideoInput(message);
     const linkPromptReply = /^[^./]/u.test(input.text?.trimStart() ?? '') && isTelegramVideoLinkReply(message, ctx.me.id);
 
-    function mediaOptions(url) {
+    function mediaOptions(url, batch) {
         const mention = `@${from.username || from.first_name}`;
-        let caption = formatSocialVideoSuccess(mention, url);
-        const caption_entities = [{ type: 'text_mention', offset: 0, length: mention.length, user: from }];
+        let caption = formatSocialVideoSuccess(mention, url, batch);
+        const caption_entities = batch?.start > 1 ? [] : [{ type: 'text_mention', offset: 0, length: mention.length, user: from }];
         if (caption.length > 1024) {
             const label = '原始連結';
-            caption = formatSocialVideoSuccess(mention, label);
+            caption = formatSocialVideoSuccess(mention, label, batch);
             caption_entities.push({ type: 'text_link', offset: caption.length - label.length, length: label.length, url });
         }
         return { ...topic, caption, caption_entities };
@@ -79,9 +79,10 @@ function createTelegramVideoRequest(ctx) {
             entities: [{ ...videoLinkPromptMention, user: from }],
             reply_markup: { force_reply: true, selective: true, input_field_placeholder: '貼上公開貼文連結' },
         }, AbortSignal.timeout(5000)),
-        sendMedia({ attachments, url }) {
-            const options = mediaOptions(url);
-            const signal = AbortSignal.timeout(45_000);
+        sendMedia({ attachments, url, batch, signal: deadline }) {
+            const options = mediaOptions(url, batch);
+            const timeout = AbortSignal.timeout(45_000);
+            const signal = deadline ? AbortSignal.any([deadline, timeout]) : timeout;
             if (attachments.length === 1) {
                 const [{ file, contentType, dimensions }] = attachments;
                 const media = new InputFile(file);

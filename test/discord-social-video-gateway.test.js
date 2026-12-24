@@ -85,3 +85,24 @@ test('Discord supports media receipts in DMs and skips unavailable deletion', as
     expect(rest.post).toHaveBeenCalledTimes(1);
     expect(request.deleteCommand).toBeUndefined();
 });
+
+test('Discord labels each photo range with the original link, mentioning the sender once', async () => {
+    const { request, rest } = fixture();
+    const link = 'https://www.instagram.com/p/example/';
+    const photos = Array.from({ length: 20 }, (_, i) => ({
+        name: (i + 1) + '.jpg', file: (i + 1) + '.jpg', contentType: 'image/jpeg',
+    }));
+    const signal = AbortSignal.timeout(5000);
+    for (const offset of [0, 10]) {
+        await request.sendMedia({
+            attachments: photos.slice(offset, offset + 10), url: link, signal,
+            batch: { start: offset + 1, end: offset + 10, total: 20, photos: true },
+        });
+    }
+    const uploads = rest.post.mock.calls.map(([, payload]) => payload);
+    expect(uploads.map(payload => payload.body.content)).toEqual([
+        '<@101> 已下載第 1 至 10 張相片（共 20 張）\n<' + link + '>',
+        '已下載第 11 至 20 張相片（共 20 張）\n<' + link + '>',
+    ]);
+    expect(uploads.flatMap(payload => payload.files.map(file => file.name))).toEqual(photos.map(photo => photo.name));
+});

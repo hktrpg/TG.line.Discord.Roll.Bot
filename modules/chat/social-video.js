@@ -491,7 +491,7 @@ async function downloadSocialVideo(link, directory, maxBytes, primary, { name = 
 async function downloadSocialAlbum(post, items, directory, maxBytes) {
     // Leave time for the upload and cleanup before the shared job lease expires.
     const signal = AbortSignal.timeout(120_000);
-    const photos = await downloadPostImages(items.map(item => item.image).filter(Boolean), directory, downloadTimeout(18_000, signal));
+    const photos = await downloadPostImages(items.map(item => item.image).filter(Boolean), directory, signal);
     let available = maxBytes;
     for (const { file } of photos) {
         const { size } = await stat(file);
@@ -516,6 +516,26 @@ async function downloadSocialAlbum(post, items, directory, maxBytes) {
     }
     signal.throwIfAborted();
     return attachments;
+}
+
+async function splitMediaBatches(attachments, maxBytes, limit) {
+    if (attachments.length === 1) return [attachments];
+    const batches = [];
+    let batch = [];
+    let bytes = 0;
+    for (const attachment of attachments) {
+        const { size } = await stat(attachment.file);
+        if (size > maxBytes) throw new VideoRequestError(`單一附件超過本平台 ${maxBytes / MIB} MiB 上限，請試較小的版本。`);
+        if (batch.length === limit || bytes + size > maxBytes) {
+            batches.push(batch);
+            batch = [];
+            bytes = 0;
+        }
+        batch.push(attachment);
+        bytes += size;
+    }
+    batches.push(batch);
+    return batches;
 }
 
 function sanitizeSocialVideoLogText(value, maxLength = 400) {
@@ -712,6 +732,8 @@ async function handleSocialVideo({
     let directory;
     let post;
     let attachments;
+    let delivered = 0;
+    let photoCount = 0;
     let stage = 'eligibility';
     try {
         const { viplevelCheckGroup, viplevelCheckUser } = require('../patreon/veryImportantPerson');
@@ -793,6 +815,12 @@ async function handleSocialVideo({
         if (primary?.kind === 'audienceRestricted') {
             throw new VideoRequestError('Threads 限制了這則貼文的觀看對象，Bot 無法取得影片或圖片。Threads 沒有說明具體的限制條件。');
         }
+        if (primary?.kind === 'albumLimit') {
+            throw new VideoRequestError(`這則 Instagram 貼文超過 ${primary.limit} 項附件上限，今次未有傳送附件。`);
+        }
+        if (primary?.kind === 'incomplete') {
+            throw new VideoRequestError('Bot 未能讀取完整的 Instagram 相簿，今次未有傳送附件。請確認原帖公開，稍後再試。');
+        }
         if (primary?.kind === 'empty') throw new VideoRequestError(failureMessages.empty);
         if (primary?.kind === 'unavailable' || (!primary && post.extractor === 'threads')) {
             throw new VideoRequestError('Bot 已讀取貼文頁面，但無法從頁面辨識原帖的影片或圖片。來源未說明原因。');
@@ -804,12 +832,26 @@ async function handleSocialVideo({
         if (primary?.kind === 'album') {
             attachments = await downloadSocialAlbum(post, primary.items, directory, config.maxBytes);
         } else if (primary?.kind === 'images') {
+            photoCount = primary.urls.length;
             attachments = await downloadPostImages(primary.urls, directory);
         } else {
             attachments = [await downloadSocialVideo(post, directory, config.maxBytes, primary, { signal: AbortSignal.timeout(140_000) })];
         }
+        // Leave 100 of Discord's 2000 characters for the mention, range and markup.
+        // Longer URLs may need one attachment slot for source-link.txt.
+        const limit = platform === 'Discord' && link.url.length > 1900 ? 9 : 10;
+        const batches = await splitMediaBatches(attachments, config.maxBytes, limit);
         stage = 'upload';
-        await sendMedia({ attachments, url: link.url });
+        const signal = AbortSignal.timeout(90_000);
+        for (const files of batches) {
+            signal.throwIfAborted();
+            const batch = {
+                start: delivered + 1, end: delivered + files.length, total: attachments.length,
+                photos: photoCount > 0,
+            };
+            await sendMedia({ attachments: files, url: link.url, ...(batches.length > 1 && { batch, signal }) });
+            delivered += files.length;
+        }
         try {
             if (matchedCommand) await deleteCommand?.();
         } catch (error) {
@@ -822,7 +864,7 @@ async function handleSocialVideo({
             stage = 'attachment';
         }
         const status = Number(error?.error_code || error?.status);
-        if (reservation?.refund) {
+        if (reservation?.refund && !delivered) {
             const keepUpload = stage === 'upload' && !(status >= 400 && status < 500);
             await reservation.refund({ keepUpload }).catch(() => console.warn('[Social video] Could not refund video quota'));
         }
@@ -831,7 +873,17 @@ async function handleSocialVideo({
         console.warn('[Social video] request failed', socialVideoFailureDetails({
             platform, stage, link: post || link, groupId, userId: actor, error, reply: replyKey,
         }));
-        if (stage !== 'eligibility') await reply(videoErrorMessage(error, stage, replyKey));
+        if (stage !== 'eligibility') {
+            const detail = videoErrorMessage(error, stage, replyKey);
+            let progress = '';
+            if (delivered) {
+                const unit = photoCount ? '張相片' : '項附件';
+                progress = `已確認傳送 ${delivered} ${unit}（共 ${attachments.length} ${unit}）。重試會由第一項開始。\n`;
+            } else if (stage === 'download' && photoCount > 1) {
+                progress = `相簿共 ${photoCount} 張，今次未有傳送相片。\n`;
+            }
+            await reply(progress + detail);
+        }
     } finally {
         try {
             if (directory) await rm(directory, { recursive: true, force: true });
@@ -848,8 +900,13 @@ async function handleSocialVideo({
     }
 }
 
-function formatSocialVideoSuccess(mention, url) {
-    return `${mention} : 已下載 ${url}`;
+function formatSocialVideoSuccess(mention, url, batch) {
+    if (!batch) return `${mention} : 已下載 ${url}`;
+    const { start, end, total, photos } = batch;
+    const range = start === end ? start : `${start} 至 ${end}`;
+    const unit = photos ? '張' : '項';
+    const prefix = start === 1 ? mention + ' ' : '';
+    return `${prefix}已下載第 ${range} ${unit}${photos ? '相片' : '附件'}（共 ${total} ${unit}）\n${url}`;
 }
 
 module.exports = { findSocialVideoLink, formatSocialVideoSuccess, handleSocialVideo, VideoAttachmentReadError };

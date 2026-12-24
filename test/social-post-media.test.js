@@ -125,6 +125,53 @@ test('returns only images from a photo-only post even when replies and quotes co
         .resolves.toEqual({ kind: 'images', urls: [photo] });
 });
 
+const instagramPost = { url: 'https://www.instagram.com/p/PhotoSet123/', extractor: 'instagram.*' };
+const instagramPhotos = Array.from({ length: 20 }, (_, index) => 'https://scontent.cdninstagram.com/' + (index + 1) + '.jpg');
+
+test('reads all 20 photos from the matching Instagram carousel once, in post order', async () => {
+    const post = { code: 'PhotoSet123', media_type: 8, carousel_media: instagramPhotos.map(image) };
+    jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(page({
+        related: { ...post, code: 'other', carousel_media: [image(photo)] },
+        post,
+        preview: { ...post, carousel_media: post.carousel_media.slice(0, 4) },
+        summary: { code: post.code, ...image(photo), media_type: 8, carousel_media_count: 20 },
+    }));
+    await expect(readPrimaryMedia(instagramPost)).resolves.toEqual({ kind: 'images', urls: instagramPhotos });
+});
+
+test('rejects a truncated Instagram carousel or a missing photo instead of reporting a complete album', async () => {
+    const post = { shortcode: 'PhotoSet123', media_type: 8, carousel_media: [image(photo), image('https://example.org/not-allowed.jpg')] };
+    jest.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(page(post))
+        .mockResolvedValueOnce(page({ ...post, carousel_media: [image(photo)], carousel_media_count: 20 }))
+        .mockResolvedValueOnce(page({ ...post, carousel_media: Array.from({ length: 21 }, () => image(photo)) }));
+    await expect(readPrimaryMedia(instagramPost)).resolves.toEqual({ kind: 'incomplete' });
+    await expect(readPrimaryMedia(instagramPost)).resolves.toEqual({ kind: 'incomplete' });
+    await expect(readPrimaryMedia(instagramPost)).resolves.toEqual({ kind: 'albumLimit', limit: 20 });
+});
+
+test('keeps photos on either side of a playable Instagram clip and excludes video thumbnails', async () => {
+    const pictures = instagramPhotos.slice(0, 5).map(image);
+    const movie = { ...image(photo), ...clip(video) };
+    jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(page({
+        code: 'PhotoSet123', media_type: 8, carousel_media: [movie, ...pictures, movie],
+    }));
+    await expect(readPrimaryMedia(instagramPost)).resolves.toEqual({
+        kind: 'album', items: [
+            expect.objectContaining({ url: video }), ...instagramPhotos.slice(0, 5).map(url => ({ image: url })),
+            expect.objectContaining({ url: video }),
+        ],
+    });
+});
+
+test('keeps the existing Threads photo limit independent of Instagram', async () => {
+    jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(page({
+        code: 'target', media_type: 8, carousel_media: instagramPhotos.map(image),
+    }));
+    await expect(readPrimaryMedia({ url: 'https://www.threads.com/@author/post/target', extractor: 'threads' }))
+        .resolves.toEqual({ kind: 'images', urls: instagramPhotos.slice(0, 4) });
+});
+
 test('prefers an Instagram Reel video to its cover image', async () => {
     jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(page({
         node: { code: 'target', ...image(photo), ...clip(video) },

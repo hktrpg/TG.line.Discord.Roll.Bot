@@ -8,6 +8,8 @@ const { pipeline } = require('node:stream/promises');
 const { load } = require('cheerio');
 
 const MIB = 1024 * 1024;
+// At 3 MiB per image, 20 photos fit the existing 62 MiB scratch space.
+const MAX_INSTAGRAM_ITEMS = 20;
 const crawlerHeaders = { 'user-agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)' };
 const mediaDomains = ['cdninstagram.com', 'fbcdn.net'];
 const threadsHosts = ['threads.com', 'www.threads.com', 'threads.net', 'www.threads.net'];
@@ -213,8 +215,17 @@ function threadsMediaId(code) {
     return id.toString();
 }
 
+function instagramCarousel(items, count) {
+    if (!items || items.length !== count) return { kind: 'incomplete' };
+    if (items.every(item => item.image)) return { kind: 'images', urls: items.map(item => item.image) };
+    if (items.every(item => item.video)) return selectPostMedia(items);
+    return { kind: 'album', items };
+}
+
 function matchMetaPost($, code, maxBytes, threads) {
     const targetId = threads && threadsMediaId(code);
+    let carousel;
+    let carouselCount = 0;
     const parts = [];
     let found = false;
     for (const item of postObjects($)) {
@@ -222,6 +233,19 @@ function matchMetaPost($, code, maxBytes, threads) {
             return { kind: 'audienceRestricted' };
         }
         if (!code || (item.code !== code && item.shortcode !== code)) continue;
+        if (!threads && item.media_type === 8) {
+            // Instagram may embed separate summary, preview and full records for one post.
+            // Pick one complete array, preserving positions even if two slides share a URL.
+            const slides = item.carousel_media;
+            const count = Number.isInteger(item.carousel_media_count) ? item.carousel_media_count : 0;
+            carouselCount = Math.max(carouselCount, count, Array.isArray(slides) ? slides.length : 0);
+            if (carouselCount > MAX_INSTAGRAM_ITEMS) return { kind: 'albumLimit', limit: MAX_INSTAGRAM_ITEMS };
+            if (Array.isArray(slides) && slides.length > (carousel?.length ?? 0) && slides.every(Boolean)) {
+                const candidates = metaParts(item, maxBytes, false);
+                if (candidates.every(part => part.image || part.url || part.tracks)) carousel = candidates;
+            }
+            continue;
+        }
         // A Threads text post can own inline media with a different shortcode. Never follow replies or quotes.
         const media = threads && item.media_type === 19 ? item.text_post_app_info?.linked_inline_media : item;
         if ([1, 2, 8].includes(media?.media_type)
@@ -230,6 +254,7 @@ function matchMetaPost($, code, maxBytes, threads) {
             parts.push(...metaParts(media, maxBytes, threads));
         }
     }
+    if (carouselCount) return instagramCarousel(carousel, carouselCount);
     return found ? selectPostMedia(parts, threads) : null;
 }
 
@@ -393,7 +418,9 @@ async function downloadPostVideo(url, file, maxBytes, signal = AbortSignal.timeo
     await pipeline(limitBytes(response.body, maxBytes), createWriteStream(file));
 }
 
-async function downloadPostImages(urls, directory, signal = AbortSignal.timeout(18_000)) {
+async function downloadPostImages(urls, directory, parent) {
+    const timeout = AbortSignal.timeout(urls.length > 4 ? 60_000 : 18_000);
+    const signal = parent ? AbortSignal.any([parent, timeout]) : timeout;
     const images = [];
     const bytes = 3 * MIB;
     for (const url of urls) {

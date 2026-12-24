@@ -5,6 +5,25 @@ const { Track } = require('./audio');
 const JOIN_TIMEOUT = 20_000;
 const RUN_LIMIT = 300_000;
 
+// A VoiceConnection may send another join from inside its close handler.
+// Only the first join for this consent round may reach the Gateway. Always allow leaving.
+function singleJoin(create, room) {
+    return methods => {
+        const adapter = create(methods);
+        let joined = false;
+        return {
+            destroy: () => adapter.destroy(),
+            sendPayload(payload) {
+                if (payload.d.channel_id !== null) {
+                    if (joined || payload.d.channel_id !== room) return false;
+                    joined = true;
+                }
+                return adapter.sendPayload(payload);
+            }
+        };
+    };
+}
+
 // One private guild, one room. All invalidations are synchronous, before any UI / I/O.
 class Probe {
     constructor({ guild, room, self, connect, decoder, report, refresh, clock = () => Math.round(performance.now()) }) {
@@ -19,6 +38,7 @@ class Probe {
         this.members = new Map();
         this.consent = new Set();
         this.revision = 0;
+        this.round = 0;
         this.trusted = false;
         this.online = false;
         this.awaitingServer = false;
@@ -133,7 +153,7 @@ class Probe {
     }
 
     beginConnection() {
-        const run = { joined: this.clock(), events: [], tracks: new Map(), started: null,
+        const run = { round: ++this.round, joined: this.clock(), events: [], tracks: new Map(), sources: new Map(), started: null,
             packets: 0, voiceReady: false, dave: false, networkSteps: [] };
         this.run = run;
         try {
@@ -154,15 +174,18 @@ class Probe {
                     next.networking.on('stateChange', (_, state) => observe(state));
                 }
                 if (next.status === 'ready') run.voiceReady = true;
-                else if (run.voiceReady || ['destroyed', 'disconnected'].includes(next.status)) fail('voice-lost');
+                else if (run.voiceReady || ['destroyed', 'disconnected', 'signalling'].includes(next.status)) fail('voice-lost');
             });
             conn.receiver.ssrcMap.on('update', (old, data) => {
-                if (!this.consent.has(data.userId) || (old && old.userId !== data.userId)) fail('unknown-source');
-                const track = run.tracks.get(data.userId);
-                if (track?.ssrc !== undefined && track.ssrc !== data.audioSSRC) fail('source-changed');
+                if (this.run !== run) return;
+                if (!this.consent.has(data.userId) || !Number.isInteger(data.audioSSRC) ||
+                    (old && old.userId !== data.userId)) return fail('unknown-source');
+                const last = run.sources.get(data.userId);
+                if (last !== undefined && last !== data.audioSSRC) return fail('source-changed');
+                run.sources.set(data.userId, data.audioSSRC);
             });
             conn.receiver.ssrcMap.on('delete', data => {
-                if (run.tracks.has(data.userId)) fail('source-left');
+                if (run.sources.has(data.userId) || run.tracks.has(data.userId)) fail('source-left');
             });
         } catch {
             this.stop('join-failed');
@@ -215,10 +238,11 @@ class Probe {
             const source = receiver.ssrcMap.get(id);
             const ssrc = Buffer.isBuffer(packet) ? source?.audioSSRC : packet?.ssrc;
             if (!Number.isInteger(ssrc) || source?.audioSSRC !== ssrc || receiver.ssrcMap.get(ssrc)?.userId !== id ||
-                (track.ssrc !== undefined && ssrc !== track.ssrc)) {
+                (run.sources.has(id) && run.sources.get(id) !== ssrc)) {
                 fail('source-changed');
                 return;
             }
+            run.sources.set(id, ssrc);
             track.ssrc = ssrc;
             try {
                 const elapsed = this.clock() - run.started;
@@ -259,8 +283,17 @@ class Probe {
                 track.close();
                 tracks.push({ ...track.metrics, sourceMapped: track.ssrc !== undefined });
             }
-            if (run.conn && status !== 'destroyed') run.conn.destroy();
-            this.report({ reason, status, events: run.events, stopMs, dave: run.dave,
+            if (reason === 'voice-lost' && status === 'signalling') {
+                // 0.19.2 still uses state.adapter after emitting signalling. Invalidate now,
+                // let singleJoin deny the retry, and dispose once the SDK callback returns.
+                this.closing.add(run.conn);
+                queueMicrotask(() => {
+                    if (run.conn.state.status !== 'destroyed') run.conn.destroy();
+                    this.closing.delete(run.conn);
+                    this.refresh();
+                });
+            } else if (run.conn && status !== 'destroyed') run.conn.destroy();
+            this.report({ round: run.round, reason, status, events: run.events, stopMs, dave: run.dave,
                 networkSteps: run.networkSteps, networkStage: network?.code ?? null, voiceWsPingMs: ping?.ws ?? null, udpPingMs: ping?.udp ?? null,
                 elapsedMs: boundary - run.joined, startedAfterMs: run.started === null ? null : run.started - run.joined,
                 subscriptions: tracks.length, delivered: run.packets, tracks,
@@ -270,4 +303,4 @@ class Probe {
     }
 }
 
-module.exports = { Probe, JOIN_TIMEOUT, RUN_LIMIT };
+module.exports = { Probe, singleJoin, JOIN_TIMEOUT, RUN_LIMIT };

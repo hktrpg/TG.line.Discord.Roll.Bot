@@ -3,7 +3,7 @@
 // Only the isolated package installs these modules. The ARM job verifies their runtime availability.
 /* eslint n/no-missing-require: ["error", { "allowModules": ["@discordjs/voice"] }] */
 
-const { Probe } = require('./probe');
+const { Probe, singleJoin } = require('./probe');
 const { openCodec } = require('./audio');
 
 function settings(args, env) {
@@ -86,7 +86,7 @@ function launch(config) {
         if (channel?.type !== ChannelType.GuildVoice || !guild.members.me ||
             !channel.permissionsFor(guild.members.me)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.Connect]) ||
             (channel.userLimit && probe.members.size >= channel.userLimit)) throw new Error('room');
-        return joinVoiceChannel({ guildId: guild.id, channelId: config.room, adapterCreator: guild.voiceAdapterCreator,
+        return joinVoiceChannel({ guildId: guild.id, channelId: config.room, adapterCreator: singleJoin(guild.voiceAdapterCreator, config.room),
             selfMute: true, selfDeaf: false, daveEncryption: true });
     }
 

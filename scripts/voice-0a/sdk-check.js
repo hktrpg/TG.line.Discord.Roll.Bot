@@ -7,10 +7,10 @@
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { setImmediate: nextTurn } = require('node:timers/promises');
-const { VoiceReceiver } = require('@discordjs/voice');
+const { VoiceReceiver, joinVoiceChannel } = require('@discordjs/voice');
 const { GuildMemberManager, VoiceStateManager, Options } = require('discord.js');
 const { openCodec, FRAME_BYTES } = require('./audio');
-const { Probe } = require('./probe');
+const { Probe, singleJoin } = require('./probe');
 
 async function check() {
     const config = { self: 'self', guild: 'test', room: 'voice' };
@@ -67,7 +67,24 @@ async function check() {
         assert.ok(reports[cycle].tracks.every(track => track.active > 0));
         probe.gateway('VOICE_STATE_UPDATE', { guild_id: config.guild, channel_id: null, user_id: config.self });
     }
-    console.log('Offline SDK: cache eviction, two isolated decoder streams and three cleanups passed.');
+    // Drive the pinned SDK's own close path against an in-memory adapter. No server
+    // or state packet is injected, so a voice WebSocket cannot be constructed.
+    const payloads = [];
+    const adapter = singleJoin(() => ({
+        destroy() {},
+        sendPayload(packet) { payloads.push(packet.d.channel_id); return true; }
+    }), config.room);
+    probe.connect = () => joinVoiceChannel({ guildId: config.guild, channelId: config.room,
+        selfDeaf: false, selfMute: true, adapterCreator: adapter });
+    for (const id of players) assert.ok(probe.respond(id, probe.revision, 'agree'));
+    const { conn } = probe.run;
+    conn.onNetworkingClose(1006);
+    assert.equal(probe.run, null);
+    assert.equal(probe.consent.size, 0);
+    await nextTurn();
+    assert.equal(conn.state.status, 'destroyed');
+    assert.deepEqual(payloads, [config.room, null]);
+    console.log('Offline SDK: cache eviction, two isolated decoder streams, three cleanups and blocked automatic rejoin passed.');
 }
 
 if (require.main === module) {

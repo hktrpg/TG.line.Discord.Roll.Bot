@@ -157,6 +157,18 @@ describe('V01 / V02 trusted roster and consent', () => {
         expect(h.probe.eligible()).toBe(true);
     });
 
+    test('voice events elsewhere on the same shard do not change local consent', () => {
+        const h = setup();
+        h.agree(alice);
+        const revision = h.probe.revision;
+        for (let i = 0; i < 100; i++) {
+            h.raw('VOICE_STATE_UPDATE', state(`other-${i}`, 'other-room', { guild_id: 'other-guild' }));
+        }
+        expect(h.probe.revision).toBe(revision);
+        expect([...h.probe.consent]).toEqual([alice]);
+        expect([...h.probe.members.keys()]).toEqual([alice, bob]);
+    });
+
     test('unavailable invalidates snapshot, delete ends probe', () => {
         const h = setup();
         h.start();
@@ -249,6 +261,32 @@ describe('handshake and fail-closed recovery', () => {
             expect(h.probe.run).toBeNull();
             expect(JSON.stringify(h.report.mock.calls)).not.toMatch(/synthetic-user|never-log|sensitive/);
         });
+
+    test('signalling retry invalidates the round before the SDK finishes its callback', async () => {
+        const h = setup();
+        const conn = h.start();
+        const a = conn.receiver.subscriptions.get(alice);
+        conn.state = { status: 'signalling' };
+        conn.emit('stateChange', {}, conn.state);
+        expect(h.probe.run).toBeNull();
+        expect(h.probe.consent.size).toBe(0);
+        a.emit('data', Buffer.from([1]));
+        expect(h.decode).not.toHaveBeenCalled();
+        expect(conn.destroy).not.toHaveBeenCalled();
+        await Promise.resolve();
+        expect(conn.destroy).toHaveBeenCalledTimes(1);
+    });
+
+    test('different SSRC for the same speaker before the first packet aborts the round', () => {
+        const h = setup();
+        h.agree(alice);
+        h.agree(bob);
+        const { receiver } = h.probe.run.conn;
+        receiver.ssrcMap.emit('update', undefined, { userId: alice, audioSSRC: 1 });
+        receiver.ssrcMap.emit('update', undefined, { userId: alice, audioSSRC: 2 });
+        expect(h.probe.reason).toBe('source-changed');
+        expect(receiver.subscribe).not.toHaveBeenCalled();
+    });
 
     test('rapid resubscription waits for close, old listeners cannot kill new tracks', () => {
         const h = setup();

@@ -22,7 +22,7 @@ node scripts/voice-0a/sdk-check.js
 ```
 
 - 預檢列出平台、架構、系統、可取得的 glibc、Node、套件版本及 FFmpeg 版本。以本機 DAVE session 核對原生模組初始化，另用測試脈衝做 Opus 及 FFmpeg 往返。若輸出 `opusscript`，須記錄 `nativeFailure`，不可當作原生 Opus 通過。
-- SDK 測試使用真正的 discord.js 限量快取、VoiceReceiver、SSRC 對照、訂閱及解碼器，模擬連線及加密就緒。注入兩條不同封包數目的音軌，驗證三輪清理。沒有連線到 Discord，不能證明 DAVE 協商、解密或 UDP 可用。
+- SDK 測試使用真正的 discord.js 限量快取、VoiceReceiver、SSRC 對照、訂閱及解碼器，模擬連線及加密就緒。注入兩條不同封包數目的音軌，驗證三輪清理。另用記憶體內的測試 adapter 觸發 0.19.2 的斷線處理，核對只有首次加入及退出可以傳送，SDK 自動重入會被攔截。沒有連線到 Discord，不能證明 DAVE 協商、解密或 UDP 可用。
 - 正式版由 `scripts/voice-0a/package-lock.json` 固定。若 [#11553](https://github.com/discordjs/discord.js/issues/11553) 的訊號次序、[#11653](https://github.com/discordjs/discord.js/issues/11653) 的解密失敗、重連後失聲或時間資料不足可重現，先停止並排除環境原因。按 Issue 在另一隔離副本比較[指定提交](https://github.com/discordjs/discord.js/tree/0dd570ad24d9f03ef2da8952fa3d7ade41d30308/packages/voice)，記低 SHA、鎖定依賴及當時的輸出格式。此 PR 未切換開發版。
 
 ## 本機 Craig 樣本
@@ -59,11 +59,11 @@ node scripts/voice-0a/offline.js --craig "<local FLAC directory>" 600
 
 ## 如何讀取結果
 
-每輪結束輸出技術摘要，不含使用者 ID、原始 Gateway 事件、驗證碼、金鑰或音訊。`events` 為兩個 Gateway 回應的次序及相對毫秒。正式版 `networkSteps` 的 0–4 依次是開啟語音 WebSocket、識別、UDP 探測、協議選擇及就緒，5、6 表示恢復或關閉。`dave` 代表已通過加密狀態檢查，還須兩軌有可核對的語音。安全逾時只證明清理有效。
+每輪結束輸出技術摘要，不含使用者 ID、原始 Gateway 事件、驗證碼、金鑰或音訊。`round` 是程序內的輪次。`events` 為兩個 Gateway 回應的次序及相對毫秒。正式版 `networkSteps` 的 0–4 依次是開啟語音 WebSocket、識別、UDP 探測、協議選擇及就緒，5、6 表示恢復或關閉。`dave` 代表已通過加密狀態檢查，還須兩軌有可核對的語音。安全逾時只證明清理有效。
 
 `tracks` 按同意次序排列。時間以本輪正式收音後的單調時鐘毫秒計，`activeSeconds` 由第 0 秒起計，列出有訊號的秒段。`decodedMs` 由 PCM 樣本數換算。`maxIntervalMs` 包含靜音，不等同掉包。正式版訂閱輸出 Buffer，缺少的 RTP、原始 UDP 數及無法觀察的網絡偵測延遲記為 null。若有 AudioPacket，序號向前跳躍僅記作 `sequenceSkips`，不跨來源比較時間戳。`stopMs` 是本機處理停止事件至撤銷接收資格的時間，不包括偵測延遲。
 
-未有真人及目標機證據的項目保持未勾選。不得因離線測試通過而開放試點或開始 0B。`GuildVoiceStates` 影響整個 shard，0A 只分析及模擬快取，未量度正式負載。
+未有真人及目標機證據的項目保持未勾選。不得因離線測試通過而開放試點或開始 0B。`GuildVoiceStates` 影響整個 shard，即使只處理白名單內的 guild，同一 shard 仍會收到其他 guild 的事件。模擬注入其他 guild 的 100 個更新，測試指定名單及授權不受影響。SDK 測試另驗證快取淘汰。正式環境事件量、CPU 及記憶體負載未知。
 
 ## 停用及回滾
 

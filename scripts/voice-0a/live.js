@@ -76,6 +76,12 @@ function launch(config) {
             GuildMemberManager: { maxSize: 10, keepOverLimit: member => member.id === config.self },
             VoiceStateManager: 0 })
     });
+    const finish = bindClient(config, client, { ChannelType, PermissionFlagsBits, joinVoiceChannel });
+    client.login(config.token).catch(() => finish('login-error'));
+}
+
+// Register the Gateway and button handlers without opening a connection.
+function bindClient(config, client, { ChannelType, PermissionFlagsBits, joinVoiceChannel }, runtime = process) {
     let panel;
     let ending = false;
     let edits = Promise.resolve();
@@ -108,9 +114,9 @@ function launch(config) {
         ending = true;
         clearInterval(timer);
         probe.stop(reason, true);
-        if (reason !== 'operator') process.exitCode = 1;
+        if (reason !== 'operator') runtime.exitCode = 1;
         output({ ended: reason });
-        const shutdown = () => client.destroy().catch(() => { process.exitCode = 1; });
+        const shutdown = () => client.destroy().catch(() => { runtime.exitCode = 1; });
         if (!panel || reason === 'panel-error') {
             void shutdown();
             return;
@@ -161,9 +167,9 @@ function launch(config) {
     client.on('interactionCreate', interaction => {
         handleButton(probe, config, panel, interaction)?.catch(() => finish('interaction-error'));
     });
-    process.once('SIGINT', () => finish('operator'));
-    process.once('SIGTERM', () => finish('operator'));
-    client.login(config.token).catch(() => finish('login-error'));
+    runtime.once('SIGINT', () => finish('operator'));
+    runtime.once('SIGTERM', () => finish('operator'));
+    return finish;
 }
 
 if (require.main === module) {
@@ -177,4 +183,4 @@ if (require.main === module) {
     }
 }
 
-module.exports = { settings, controls, handleButton };
+module.exports = { settings, controls, handleButton, bindClient };

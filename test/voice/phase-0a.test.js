@@ -3,7 +3,7 @@
 const { EventEmitter } = require('node:events');
 const { Probe, JOIN_TIMEOUT, RUN_LIMIT } = require('../../scripts/voice-0a/probe');
 const { Track, FRAME_BYTES } = require('../../scripts/voice-0a/audio');
-const { settings, controls, handleButton } = require('../../scripts/voice-0a/live');
+const { settings, controls, handleButton, bindClient } = require('../../scripts/voice-0a/live');
 
 // No network, tokens, media files, native modules or real clocks in this suite.
 const guild = 'guild';
@@ -411,5 +411,105 @@ describe('private entry point', () => {
         handleButton(h.probe, config, panel, { ...click, customId: 'v0a:0:stop' });
         expect(controls(h.probe).content).toContain('錄音已停止');
         expect(h.probe.run).toBeNull();
+    });
+});
+
+describe('isolated client wiring without a login method', () => {
+    const tick = () => new Promise(resolve => setImmediate(resolve));
+    let runtime;
+    let output;
+    beforeEach(() => {
+        runtime = new EventEmitter();
+        output = jest.spyOn(console, 'log').mockImplementation(() => {});
+    });
+    afterEach(async () => {
+        runtime.emit('SIGINT');
+        await tick();
+        output.mockRestore();
+    });
+
+    async function panelFixture({ limit = 3, allowed = true, loginId = self } = {}) {
+        const config = { guild, self, room, text: 'text' };
+        const panel = { id: 'panel', edit: jest.fn().mockResolvedValue() };
+        const send = jest.fn().mockResolvedValue(panel);
+        const channels = new Map([
+            ['text', { type: 'text', send }],
+            [room, { type: 'voice', userLimit: limit, permissionsFor: () => ({ has: () => allowed }) }]
+        ]);
+        const leave = jest.fn();
+        const sendVoice = jest.fn().mockReturnValue(true);
+        const server = { id: guild, channels: { cache: channels }, members: { me: {} }, shard: { send: leave },
+            voiceAdapterCreator: () => ({ sendPayload: sendVoice, destroy: jest.fn() }) };
+        const client = Object.assign(new EventEmitter(), {
+            guilds: { cache: new Map([[guild, server]]) }, user: { id: loginId },
+            destroy: jest.fn().mockResolvedValue()
+        });
+        const join = jest.fn(connection);
+        bindClient(config, client, {
+            ChannelType: { GuildText: 'text', GuildVoice: 'voice' },
+            PermissionFlagsBits: { ViewChannel: 1, Connect: 2 }, joinVoiceChannel: join
+        }, runtime);
+        const dispatch = (t, d) => client.emit('raw', { t, d });
+        dispatch('READY', { user: client.user, guilds: [{ id: guild }] });
+        dispatch('GUILD_CREATE', snapshot([alice, bob]));
+        client.emit('clientReady');
+        await tick();
+        const view = () => panel.edit.mock.calls.at(-1)[0];
+        const click = (id, index = 0) => client.emit('interactionCreate', {
+            isButton: () => true, message: panel, guildId: guild, channelId: 'text', user: { id },
+            customId: view().components[0].components[index].custom_id, reply: jest.fn().mockResolvedValue()
+        });
+        return { client, join, leave, send, sendVoice, dispatch, click, view };
+    }
+
+    test('the wrong application is disconnected before posting a panel', async () => {
+        const h = await panelFixture({ loginId: 'different' });
+        expect(h.client.destroy).toHaveBeenCalledTimes(1);
+        expect(h.send).not.toHaveBeenCalled();
+        expect(runtime.exitCode).toBe(1);
+    });
+
+    test.each([{ limit: 2 }, { allowed: false }])('actual room gate refuses %j', async options => {
+        const h = await panelFixture(options);
+        h.click(alice);
+        h.click(bob);
+        await tick();
+        expect(h.join).not.toHaveBeenCalled();
+        expect(h.view().content).toContain('錄音沒有開始');
+    });
+
+    test('buttons, guarded adapter, shard outage and shutdown use the same round', async () => {
+        const h = await panelFixture();
+        h.click(alice);
+        expect(h.join).not.toHaveBeenCalled();
+        h.click(bob);
+        await tick();
+        expect(h.join).toHaveBeenCalledTimes(1);
+        const options = h.join.mock.calls[0][0];
+        expect(options).toMatchObject({ guildId: guild, channelId: room, selfDeaf: false, selfMute: true, daveEncryption: true });
+        const adapter = options.adapterCreator({});
+        const request = channel => adapter.sendPayload({ op: 4, d: { channel_id: channel } });
+        expect(request('other-room')).toBe(false);
+        expect(request(room)).toBe(true);
+        expect(request(room)).toBe(false);
+        expect(request(null)).toBe(true);
+        expect(h.sendVoice).toHaveBeenCalledTimes(2);
+        adapter.destroy();
+        expect(h.view().content).toContain('尚未開始錄音');
+        h.dispatch('VOICE_STATE_UPDATE', state(self));
+        h.client.emit('shardReconnecting');
+        const conn = h.join.mock.results[0].value;
+        expect(conn.destroy).toHaveBeenCalledTimes(1);
+        h.dispatch('RESUMED', {});
+        h.client.emit('shardResume');
+        expect(h.leave).toHaveBeenCalledWith(expect.objectContaining({ d: expect.objectContaining({ channel_id: null }) }));
+        h.dispatch('VOICE_STATE_UPDATE', state(self, null));
+        await tick();
+        expect(h.view().content).toContain('已同意 0');
+        runtime.emit('SIGTERM');
+        await tick();
+        expect(h.view().components).toEqual([]);
+        expect(h.client.destroy).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify(output.mock.calls)).not.toContain(alice);
     });
 });

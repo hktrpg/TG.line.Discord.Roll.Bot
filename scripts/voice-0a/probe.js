@@ -6,7 +6,7 @@ const JOIN_TIMEOUT = 20_000;
 const RUN_LIMIT = 300_000;
 
 // A VoiceConnection may send another join from inside its close handler.
-// Only the first join for this consent round may reach the Gateway. Always allow leaving.
+// Only the first join for this /join may reach the Gateway. Always allow leaving.
 function singleJoin(create, room) {
     return methods => {
         const adapter = create(methods);
@@ -26,7 +26,7 @@ function singleJoin(create, room) {
 
 // One private guild, one room. All invalidations are synchronous, before any UI / I/O.
 class Probe {
-    constructor({ guild, room, self, connect, decoder, report, refresh, clock = () => Math.round(performance.now()) }) {
+    constructor({ guild, room, self, connect, decoder, report, refresh, leave, clock = () => Math.round(performance.now()) }) {
         this.guild = guild;
         this.room = room;
         this.self = self;
@@ -36,7 +36,8 @@ class Probe {
         this.refresh = refresh;
         this.clock = clock;
         this.members = new Map();
-        this.consent = new Set();
+        this.leave = leave;
+        this.leaving = false;
         this.revision = 0;
         this.round = 0;
         this.trusted = false;
@@ -49,14 +50,23 @@ class Probe {
         this.run = null;
     }
 
-    eligible() {
-        return !this.closed && this.online && !this.awaitingServer && this.trusted && this.members.size >= 2 &&
+    trustedRoom() {
+        return !this.closed && this.online && !this.awaitingServer && this.trusted && this.members.size > 0 &&
             [...this.members.values()].every(member => member.human);
     }
 
-    authorized() {
-        return this.eligible() && this.members.size === this.consent.size &&
-            [...this.members.keys()].every(id => this.consent.has(id));
+    join(id) {
+        if (!this.trustedRoom() || !this.members.has(id) || this.botRoom || this.leaving ||
+            this.closing.size > 0 || this.run) return false;
+        this.beginConnection();
+        this.refresh();
+        return Boolean(this.run);
+    }
+
+    requestStop(id) {
+        if (this.closed || !this.run || !this.members.get(id)?.human) return false;
+        this.stop('participant');
+        return true;
     }
 
     gateway(type, data) {
@@ -82,6 +92,7 @@ class Probe {
                 }
             }
             this.stop('snapshot');
+            if (this.trusted) this.leaving = Boolean(this.botRoom);
         } else if (type === 'GUILD_DELETE' && data.id === this.guild) {
             this.trusted = false;
             this.members.clear();
@@ -111,13 +122,19 @@ class Probe {
         if (id === this.self) {
             this.botRoom = state.channel_id;
             if (snapshot) return;
-            if (this.run && (this.botRoom !== this.room || state.self_deaf || state.deaf ||
-                !state.session_id || (this.run.session && state.session_id !== this.run.session))) {
+            if (this.botRoom === null) this.leaving = false;
+            if (!this.run) {
+                // A late self-state after cancellation is never a new join request.
+                if (this.botRoom && this.online) this.leave?.();
+                this.refresh();
+            } else if (this.botRoom !== this.room || state.self_deaf || state.deaf ||
+                !state.session_id || (this.run.session && state.session_id !== this.run.session)) {
+                this.run.left = this.botRoom === null;
                 this.stop('bot-moved');
-            } else if (this.run) {
+            } else {
                 this.run.session = state.session_id;
                 this.event('state');
-            } else this.refresh();
+            }
             return;
         }
         const before = this.members.get(id);
@@ -128,7 +145,18 @@ class Probe {
             if (same && before.human === human) return;
             this.members.set(id, { human, session: state.session_id });
         } else if (!this.members.delete(id)) return;
-        if (!snapshot) this.stop('membership');
+        if (snapshot) return;
+        const run = this.run;
+        if (run) {
+            if (!this.trustedRoom() || (before && this.members.has(id))) return this.stop('membership');
+            if (run.started !== null) {
+                if (before) this.retire(run, id);
+                else {
+                    try { this.subscribe(run, id); } catch { return this.stop('subscribe-failed'); }
+                }
+            }
+        }
+        this.refresh();
     }
 
     event(kind) {
@@ -138,22 +166,10 @@ class Probe {
         }
     }
 
-    respond(id, revision, action) {
-        if (this.closed || !this.members.has(id)) return false;
-        if (action === 'stop' || action === 'reject') {
-            this.stop(action);
-            return true;
-        }
-        if (action !== 'agree' || revision !== this.revision || this.run || this.botRoom ||
-            this.closing.size > 0 || !this.eligible()) return false;
-        this.consent.add(id);
-        if (this.authorized()) this.beginConnection();
-        this.refresh();
-        return true;
-    }
-
     beginConnection() {
-        const run = { round: ++this.round, joined: this.clock(), events: [], tracks: new Map(), sources: new Map(), started: null,
+        this.revision++;
+        const run = { round: ++this.round, joined: this.clock(), events: [], tracks: new Map(), sources: new Map(),
+            finished: [], retiredSources: new Set(), received: 0, started: null,
             packets: 0, voiceReady: false, dave: false, networkSteps: [] };
         this.run = run;
         try {
@@ -178,7 +194,8 @@ class Probe {
             });
             conn.receiver.ssrcMap.on('update', (old, data) => {
                 if (this.run !== run) return;
-                if (!this.consent.has(data.userId) || !Number.isInteger(data.audioSSRC) ||
+                if (!this.members.get(data.userId)?.human || !Number.isInteger(data.audioSSRC) ||
+                    run.retiredSources.has(data.audioSSRC) ||
                     (old && old.userId !== data.userId)) return fail('unknown-source');
                 const last = run.sources.get(data.userId);
                 if (last !== undefined && last !== data.audioSSRC) return fail('source-changed');
@@ -202,42 +219,65 @@ class Probe {
             return;
         }
         if (now - run.joined >= JOIN_TIMEOUT) return this.stop('join-timeout');
-        if (run.events.length !== 2 || run.conn.state.status !== 'ready' || !run.conn.voicePrivacyCode) return;
-        if (!this.authorized() || this.botRoom !== this.room || this.closing.size > 0) return this.stop('unverified');
-        run.dave = true;
-        run.voiceReady = true;
-        try {
-            for (const id of this.consent) this.subscribe(run, id);
-            run.started = this.clock();
-            this.refresh();
-        } catch {
-            this.stop('subscribe-failed');
+        if (run.announcing || run.events.length !== 2 || run.conn.state.status !== 'ready' || !run.conn.voicePrivacyCode) return;
+        if (!this.trustedRoom() || this.botRoom !== this.room || this.closing.size > 0) return this.stop('unverified');
+        // The control channel must display the recording notice before accepting a packet.
+        run.announcing = true;
+        this.refresh(() => {
+            if (this.run !== run || run.started !== null) return;
+            if (this.clock() - run.joined >= JOIN_TIMEOUT || !this.trustedRoom() || this.botRoom !== this.room ||
+                run.conn.state.status !== 'ready' || !run.conn.voicePrivacyCode) return this.stop('unverified');
+            run.dave = true;
+            try {
+                for (const id of this.members.keys()) this.subscribe(run, id);
+                run.started = this.clock();
+            } catch {
+                this.stop('subscribe-failed');
+            }
+        });
+    }
+
+    retire(run, id) {
+        const track = run.tracks.get(id);
+        if (!track) return;
+        run.tracks.delete(id);
+        if (run.sources.has(id)) run.retiredSources.add(run.sources.get(id));
+        run.sources.delete(id);
+        if (track.stream && !track.stream.closed) {
+            this.closing.add(track.stream);
+            track.stream.destroy();
         }
+        track.close();
+        run.finished.push({ ...track.metrics, sourceMapped: track.ssrc !== undefined });
     }
 
     subscribe(run, id) {
         const receiver = run.conn.receiver;
         if (receiver.subscriptions.has(id)) throw new Error('subscription still exists');
         const track = new Track(this.decoder());
+        track.metrics.track = run.finished.length + run.tracks.size + 1;
         run.tracks.set(id, track);
         const stream = receiver.subscribe(id);
         track.stream = stream;
-        const fail = why => { if (this.run === run) this.stop(why); };
+        const current = () => this.run === run && run.tracks.get(id) === track;
+        const fail = why => { if (current()) this.stop(why); };
         stream.on('error', () => fail('stream-error'));
         stream.once('close', () => {
             this.closing.delete(stream);
-            if (this.run === run) fail('stream-closed');
+            if (current()) fail('stream-closed');
             else if (this.closing.size === 0) this.refresh();
         });
         stream.on('data', packet => {
-            if (this.run !== run || run.started === null) return;
-            if (!run.conn.voicePrivacyCode || !this.authorized() || this.botRoom !== this.room || this.clock() - run.started >= RUN_LIMIT) {
+            if (!current() || run.started === null) return;
+            run.received++;
+            if (!run.conn.voicePrivacyCode || !this.trustedRoom() || !this.members.has(id) || this.botRoom !== this.room || this.clock() - run.started >= RUN_LIMIT) {
                 fail('unverified');
                 return;
             }
             const source = receiver.ssrcMap.get(id);
             const ssrc = Buffer.isBuffer(packet) ? source?.audioSSRC : packet?.ssrc;
-            if (!Number.isInteger(ssrc) || source?.audioSSRC !== ssrc || receiver.ssrcMap.get(ssrc)?.userId !== id ||
+            if (!Number.isInteger(ssrc) || run.retiredSources.has(ssrc) ||
+                source?.audioSSRC !== ssrc || receiver.ssrcMap.get(ssrc)?.userId !== id ||
                 (run.sources.has(id) && run.sources.get(id) !== ssrc)) {
                 fail('source-changed');
                 return;
@@ -247,7 +287,25 @@ class Probe {
             try {
                 const elapsed = this.clock() - run.started;
                 run.packets++;
-                if (track.receive(packet, elapsed)) {
+                const last = track.metrics.lastMs;
+                const before = track.metrics.decodedMs;
+                const active = track.receive(packet, elapsed);
+                const durations = track.metrics.durationCounts ??= {};
+                const duration = track.metrics.decodedMs - before;
+                durations[duration] = (durations[duration] ?? 0) + 1;
+                // Arrival gaps are not proof of loss. Keep only relative marker times.
+                if (last !== null && elapsed - last > 150) {
+                    const gaps = track.metrics.arrivalGapsMs ??= [];
+                    if (gaps.length < 100) gaps.push([last, elapsed]);
+                    else track.metrics.truncated = true;
+                }
+                if (active !== Boolean(track.speaking)) {
+                    track.speaking = active;
+                    const changes = track.metrics.activityMs ??= [];
+                    if (changes.length < 1000) changes.push(elapsed);
+                    else track.metrics.truncated = true;
+                }
+                if (active) {
                     const second = Math.floor(elapsed / 1000);
                     if (track.lastSecond !== second) {
                         track.lastSecond = second;
@@ -266,7 +324,6 @@ class Probe {
         this.run = null; // Invalidate every old callback before disposing any handle.
         this.closed ||= final;
         this.revision++;
-        this.consent.clear();
         this.reason = reason;
         this.wasRecording = run?.started != null;
         const stopMs = this.clock() - boundary;
@@ -274,15 +331,9 @@ class Probe {
             const status = run.conn?.state.status;
             const network = run.conn?.state.networking?.state;
             const ping = run.conn?.ping;
-            const tracks = [];
-            for (const track of run.tracks.values()) {
-                if (track.stream && !track.stream.closed) {
-                    this.closing.add(track.stream);
-                    track.stream.destroy();
-                }
-                track.close();
-                tracks.push({ ...track.metrics, sourceMapped: track.ssrc !== undefined });
-            }
+            if (run.conn && !run.left) this.leaving = true;
+            for (const id of run.tracks.keys()) this.retire(run, id);
+            const tracks = run.finished.sort((a, b) => a.track - b.track);
             if (reason === 'voice-lost' && status === 'signalling') {
                 // 0.19.2 still uses state.adapter after emitting signalling. Invalidate now,
                 // let singleJoin deny the retry, and dispose once the SDK callback returns.
@@ -296,7 +347,8 @@ class Probe {
             this.report({ round: run.round, reason, status, events: run.events, stopMs, dave: run.dave,
                 networkSteps: run.networkSteps, networkStage: network?.code ?? null, voiceWsPingMs: ping?.ws ?? null, udpPingMs: ping?.udp ?? null,
                 elapsedMs: boundary - run.joined, startedAfterMs: run.started === null ? null : run.started - run.joined,
-                subscriptions: tracks.length, delivered: run.packets, tracks,
+                subscriptions: tracks.length, received: run.received, delivered: run.packets, tracks,
+                decoded: tracks.reduce((sum, t) => sum + t.packets, 0), bufferedByApp: 0,
                 udpPackets: null, detectionMs: null, persisted: 0, uploaded: 0 });
         }
         this.refresh();

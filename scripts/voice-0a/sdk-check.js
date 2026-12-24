@@ -10,7 +10,7 @@ const { setImmediate: nextTurn } = require('node:timers/promises');
 const { VoiceReceiver, joinVoiceChannel } = require('@discordjs/voice');
 const { GuildMemberManager, VoiceStateManager, Options } = require('discord.js');
 const { openCodec, FRAME_BYTES } = require('./audio');
-const { Probe, singleJoin } = require('./probe');
+const { Probe, singleJoin, JOIN_TIMEOUT } = require('./probe');
 
 async function check() {
     const config = { self: 'self', guild: 'test', room: 'voice' };
@@ -22,7 +22,7 @@ async function check() {
     const voices = cache(VoiceStateManager, [], VoiceStateManager);
     const reports = [];
     const probe = new Probe({
-        ...config, refresh: () => {}, report: result => reports.push(result),
+        ...config, refresh: done => done?.(), report: result => reports.push(result),
         decoder: () => openCodec().instance,
         connect() {
             const conn = Object.assign(new EventEmitter(), {
@@ -44,7 +44,7 @@ async function check() {
     const test = Buffer.alloc(FRAME_BYTES);
     test.writeInt16LE(20_000, 0);
     for (let cycle = 0; cycle < 3; cycle++) {
-        for (const id of players) assert.ok(probe.respond(id, probe.revision, 'agree'));
+        assert.ok(probe.join(players[0]));
         probe.gateway('VOICE_STATE_UPDATE', { guild_id: config.guild, channel_id: config.room,
             user_id: config.self, session_id: 'mock' });
         probe.gateway('VOICE_SERVER_UPDATE', { guild_id: config.guild, endpoint: 'mock' });
@@ -76,15 +76,67 @@ async function check() {
     }), config.room);
     probe.connect = () => joinVoiceChannel({ guildId: config.guild, channelId: config.room,
         selfDeaf: false, selfMute: true, adapterCreator: adapter });
-    for (const id of players) assert.ok(probe.respond(id, probe.revision, 'agree'));
+    assert.ok(probe.join(players[0]));
     const { conn } = probe.run;
     conn.onNetworkingClose(1006);
     assert.equal(probe.run, null);
-    assert.equal(probe.consent.size, 0);
+    assert.equal(probe.join(players[1]), false);
     await nextTurn();
     assert.equal(conn.state.status, 'destroyed');
     assert.deepEqual(payloads, [config.room, null]);
-    console.log('Offline SDK: cache eviction, two isolated decoder streams, three cleanups and blocked automatic rejoin passed.');
+    // Exercise both orderings of the installed adapter handlers. Intercept only
+    // the final networking step so the SDK cannot construct a voice WebSocket.
+    for (const order of ['state-first', 'server-first']) {
+        let methods;
+        let now = 0;
+        let readyToConfigure = 0;
+        let result;
+        const handshake = new Probe({
+            ...config, clock: () => now, report: data => { result = data; }, refresh: () => {},
+            connect() {
+                const voice = joinVoiceChannel({ guildId: config.guild, channelId: config.room,
+                    selfDeaf: false, selfMute: true, adapterCreator: singleJoin(callbacks => {
+                        methods = callbacks;
+                        return { destroy() {}, sendPayload: () => true };
+                    }, config.room) });
+                assert.equal(typeof voice.configureNetworking, 'function');
+                voice.configureNetworking = () => {
+                    if (voice.packets.state && voice.packets.server?.endpoint) readyToConfigure++;
+                };
+                return voice;
+            }
+        });
+        handshake.gateway('READY', {});
+        handshake.gateway('GUILD_CREATE', { id: config.guild, members, voice_states: states });
+        assert.ok(handshake.join(players[0]));
+        const state = { guild_id: config.guild, channel_id: config.room, user_id: config.self, session_id: 'mock' };
+        const server = { guild_id: config.guild, endpoint: 'test.invalid' };
+        const sendState = () => {
+            handshake.gateway('VOICE_STATE_UPDATE', state);
+            methods.onVoiceStateUpdate(state);
+        };
+        const sendServer = () => {
+            handshake.gateway('VOICE_SERVER_UPDATE', server);
+            methods.onVoiceServerUpdate(server);
+        };
+        for (const send of order === 'state-first' ? [sendState, sendServer] : [sendServer, sendState]) {
+            now += 10;
+            send();
+        }
+        const voice = handshake.run.conn;
+        if (order === 'state-first') assert.equal(readyToConfigure, 1);
+        if (readyToConfigure) handshake.stop('before-network');
+        else {
+            now = JOIN_TIMEOUT;
+            handshake.tick();
+            assert.equal(result.reason, 'join-timeout');
+        }
+        assert.equal(voice.state.status, 'destroyed');
+        assert.equal(result.subscriptions, 0);
+        console.log(JSON.stringify({ order, readyToConfigure, events: result.events,
+            reason: result.reason, status: result.status, elapsedMs: result.elapsedMs }));
+    }
+    console.log('Offline SDK: cache eviction, one /join, two isolated decoder streams, three cleanups and blocked automatic rejoin passed.');
 }
 
 if (require.main === module) {

@@ -6,10 +6,9 @@ const { join } = require('node:path');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { load } = require('cheerio');
+const { readTikTokMedia, isTikTokPhotoURL } = require('./tiktok-post-media');
 
 const MIB = 1024 * 1024;
-// At 3 MiB per image, 20 photos fit the existing 62 MiB scratch space.
-const MAX_INSTAGRAM_ITEMS = 20;
 const crawlerHeaders = { 'user-agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)' };
 const mediaDomains = ['cdninstagram.com', 'fbcdn.net'];
 const threadsHosts = ['threads.com', 'www.threads.com', 'threads.net', 'www.threads.net'];
@@ -21,7 +20,7 @@ const xMediaHosts = ['pbs.twimg.com', 'video.twimg.com'];
 const redditPhotoHosts = ['i.redd.it', 'preview.redd.it'];
 const redditVideoHost = 'v.redd.it';
 const xPostRoute = /^\/(?:\w+\/status|i\/web\/status)\/(\d{1,20})(?:\/(?:video|photo)\/\d+)?\/?$/;
-const redditPostRoute = /^\/(?:r|user)\/[\w-]+\/comments\/([a-z0-9]+)(?:\/[\w-]+)?\/?$/i;
+const redditPostRoute = /^\/(?:(?:(?:r|user)\/[\w-]+\/)?comments|gallery)\/([a-z0-9]+)(?:\/[\w-]+)?\/?$/i;
 const redditVideoRoute = /^\/([a-z0-9]+)(?:\/DASHPlaylist\.mpd)?\/?$/i;
 const redditPhotoRoute = /^\/[\w.-]+\.(?:jpe?g|png)$/i;
 
@@ -110,21 +109,20 @@ function* postObjects($) {
     }
 }
 
-function selectPostMedia(parts, includeAlbum = false) {
-    if (includeAlbum) {
-        const unique = new Map();
-        for (const part of parts) {
-            const key = part.image || part.tracks?.video || part.url || part.watchId;
-            if (key && !unique.has(key)) unique.set(key, part);
-        }
-        const items = [...unique.values()].slice(0, 4);
-        if (items.length > 1 && items.some(part => part.video)) return { kind: 'album', items };
-        if (unique.size > 4) return { kind: 'images', urls: items.map(part => part.image) };
+function isAvailable(part) {
+    return Boolean(part.image || part.url || part.tracks || part.watchId);
+}
+
+function selectPostMedia(parts) {
+    if (parts.length === 0) return { kind: 'empty' };
+    // Preserve the single-video fallback for providers with a separate video extractor.
+    if (parts.length === 1 && parts[0].video) {
+        const { url, tracks, watchId, duration } = parts[0];
+        return { kind: 'video', url, ...(tracks && { tracks }), ...(watchId && { watchId }), ...(duration && { duration }) };
     }
-    const video = parts.find(part => part.video && (part.url || part.tracks)) || parts.find(part => part.video);
-    if (video) return { kind: 'video', url: video.url, ...(video.tracks && { tracks: video.tracks }), ...(video.watchId && { watchId: video.watchId }) };
-    const urls = [...new Set(parts.map(part => part.image).filter(Boolean))].slice(0, 4);
-    return urls.length > 0 ? { kind: 'images', urls } : { kind: 'empty' };
+    if (!parts.every(isAvailable)) return { kind: 'incomplete' };
+    if (parts.some(part => part.video)) return { kind: 'album', items: parts };
+    return { kind: 'images', urls: parts.map(part => part.image) };
 }
 
 function compatibleTracks(manifest, maxBytes) {
@@ -181,13 +179,21 @@ function metaParts(post, maxBytes, threads) {
 
 function facebookParts(attachments) {
     const parts = [];
-    for (const attachment of attachments) {
-        const album = attachment.all_subattachments?.nodes;
-        if (album?.length) {
-            parts.push(...facebookParts(album));
+    const pending = [...attachments].reverse();
+    let missing = 0;
+    while (pending.length > 0) {
+        const attachment = pending.pop();
+        const styled = attachment?.styles?.attachment;
+        const album = attachment?.all_subattachments || styled?.all_subattachments;
+        if (album?.nodes?.length || album?.count > 0 || album?.page_info?.has_next_page) {
+            const nodes = Array.isArray(album.nodes) ? album.nodes : [];
+            // A missing entry cannot be replaced by the album's cover photo.
+            const count = Number(album.count);
+            missing += Math.max(Number.isInteger(count) ? count - nodes.length : 0, album.page_info?.has_next_page ? 1 : 0);
+            for (let i = nodes.length - 1; i >= 0; i--) pending.push(nodes[i]);
             continue;
         }
-        const media = attachment.styles?.attachment?.media || attachment.media;
+        const media = styled?.media || attachment?.media;
         if (media?.__typename === 'Video') {
             const url = mediaURL(media.browser_native_sd_url) || mediaURL(media.browser_native_hd_url);
             const watchId = !url && /^\d+$/.test(media.id || '') ? String(media.id) : undefined;
@@ -196,9 +202,11 @@ function facebookParts(attachments) {
             parts.push({ image: photoURL(media.photo_image?.uri) || photoURL(media.image?.uri) });
         } else if (media?.__typename === 'GenericAttachmentMedia' && attachment.target?.__typename === 'ExternalUrl') {
             parts.push({ image: mediaURL(media.large_share_image?.uri) });
+        } else if (!attachment || !media) {
+            missing++;
         }
     }
-    return parts;
+    return { parts, count: parts.length + missing };
 }
 
 const metaCode = (url, routes) => routes.exec(url.pathname)?.[1];
@@ -215,47 +223,36 @@ function threadsMediaId(code) {
     return id.toString();
 }
 
-function instagramCarousel(items, count) {
-    if (!items || items.length !== count) return { kind: 'incomplete' };
-    if (items.every(item => item.image)) return { kind: 'images', urls: items.map(item => item.image) };
-    if (items.every(item => item.video)) return selectPostMedia(items);
-    return { kind: 'album', items };
-}
-
 function matchMetaPost($, code, maxBytes, threads) {
     const targetId = threads && threadsMediaId(code);
     let carousel;
     let carouselCount = 0;
-    const parts = [];
-    let found = false;
+    let single;
     for (const item of postObjects($)) {
         if (targetId && item.props?.mediaPk === targetId && item.entryPoint?.__dr === 'BarcelonaGeoBlockedErrorRoot.entrypoint') {
             return { kind: 'audienceRestricted' };
         }
         if (!code || (item.code !== code && item.shortcode !== code)) continue;
-        if (!threads && item.media_type === 8) {
-            // Instagram may embed separate summary, preview and full records for one post.
-            // Pick one complete array, preserving positions even if two slides share a URL.
-            const slides = item.carousel_media;
-            const count = Number.isInteger(item.carousel_media_count) ? item.carousel_media_count : 0;
-            carouselCount = Math.max(carouselCount, count, Array.isArray(slides) ? slides.length : 0);
-            if (carouselCount > MAX_INSTAGRAM_ITEMS) return { kind: 'albumLimit', limit: MAX_INSTAGRAM_ITEMS };
-            if (Array.isArray(slides) && slides.length > (carousel?.length ?? 0) && slides.every(Boolean)) {
-                const candidates = metaParts(item, maxBytes, false);
-                if (candidates.every(part => part.image || part.url || part.tracks)) carousel = candidates;
-            }
-            continue;
-        }
         // A Threads text post can own inline media with a different shortcode. Never follow replies or quotes.
         const media = threads && item.media_type === 19 ? item.text_post_app_info?.linked_inline_media : item;
-        if ([1, 2, 8].includes(media?.media_type)
-            && (media.image_versions2 || media.video_versions || media.video_dash_manifest || media.carousel_media)) {
-            found = true;
-            parts.push(...metaParts(media, maxBytes, threads));
+        if (media?.media_type === 8 || media?.carousel_media?.length) {
+            // A post may appear in separate summary, preview and full records.
+            // Pick one complete array, preserving positions even if two slides share a URL.
+            const slides = Array.isArray(media.carousel_media) ? media.carousel_media : [];
+            const count = Number(media.carousel_media_count);
+            carouselCount = Math.max(carouselCount, Number.isInteger(count) ? count : 0, slides.length, 1);
+            if (slides.length > (carousel?.length ?? 0) && slides.every(Boolean)) {
+                const candidates = metaParts(media, maxBytes, threads);
+                if (candidates.every(isAvailable)) carousel = candidates;
+            }
+        } else if ([1, 2].includes(media?.media_type)
+            && (media.image_versions2 || media.video_versions || media.video_dash_manifest)) {
+            const [part] = metaParts(media, maxBytes, threads);
+            if (!single || !isAvailable(single) || (part.video && !single.video)) single = part;
         }
     }
-    if (carouselCount) return instagramCarousel(carousel, carouselCount);
-    return found ? selectPostMedia(parts, threads) : null;
+    if (carouselCount) return carousel?.length === carouselCount ? selectPostMedia(carousel) : { kind: 'incomplete' };
+    return single ? selectPostMedia([single]) : null;
 }
 
 function selectRendition(variants, maxBytes, duration, audioBitrate = 0) {
@@ -292,8 +289,14 @@ async function readXMedia(original, maxBytes) {
     }
     if (post?.id_str !== id || !Array.isArray(post.mediaDetails)) return null;
 
-    const videos = post.mediaDetails.filter(media => media?.type === 'video' || media?.type === 'animated_gif');
-    for (const media of videos) {
+    const parts = [];
+    for (const media of post.mediaDetails) {
+        if (media?.type === 'photo') {
+            const image = safeURL(media.media_url_https, target => target.hostname === 'pbs.twimg.com' && target.pathname.startsWith('/media/'));
+            parts.push({ image: image?.href });
+            continue;
+        }
+        if (media?.type !== 'video' && media?.type !== 'animated_gif') return { kind: 'incomplete' };
         const duration = Number(media.video_info?.duration_millis) / 1000;
         const variants = Array.isArray(media.video_info?.variants) ? media.video_info.variants : [];
         const mp4 = variants.filter(variant => variant?.content_type === 'video/mp4').map(variant => ({
@@ -301,21 +304,17 @@ async function readXMedia(original, maxBytes) {
             bitrate: Number(variant.bitrate) || 0,
         })).filter(variant => variant.url);
         const video = selectRendition(mp4, maxBytes, duration);
-        if (video) return { kind: 'video', url: video, duration };
+        if (!video) return post.mediaDetails.length === 1 ? null : { kind: 'incomplete' };
+        parts.push({ video: true, url: video, ...(duration > 0 && { duration }) });
     }
-    if (videos.length > 0) return null;
-
-    const photos = post.mediaDetails.filter(media => media?.type === 'photo').map(media => ({
-        image: safeURL(media.media_url_https, target => target.hostname === 'pbs.twimg.com' && target.pathname.startsWith('/media/'))?.href,
-    }));
-    return selectPostMedia(photos);
+    return selectPostMedia(parts);
 }
 
-async function readRedditVideo(id, maxBytes) {
+async function readRedditVideo(id, maxBytes, signal = AbortSignal.timeout(8000)) {
     const url = `https://${redditVideoHost}/${id}/DASHPlaylist.mpd`;
     const bytes = 256 * 1024;
     const { response } = await fetchBounded(url, target => target.hostname === redditVideoHost
-        && target.pathname === `/${id}/DASHPlaylist.mpd`, { signal: AbortSignal.timeout(8000), bytes });
+        && target.pathname === `/${id}/DASHPlaylist.mpd`, { signal, bytes });
     const body = await readBody(response, bytes);
     const $ = load(body.toString('utf8'), { xmlMode: true });
     const manifest = $('MPD').first();
@@ -347,7 +346,8 @@ async function readRedditMedia(original, maxBytes) {
 
     const postId = redditPostRoute.exec(original.pathname)?.[1];
     if (!postId) return { kind: 'unavailable' };
-    const embed = new URL(original.pathname, 'https://embed.reddit.com');
+    const path = /^\/gallery\//i.test(original.pathname) ? `/comments/${postId}/` : original.pathname;
+    const embed = new URL(path, 'https://embed.reddit.com');
     const bytes = 2 * MIB;
     const { response } = await fetchBounded(embed.href, target => target.origin === embed.origin
         && redditPostRoute.exec(target.pathname)?.[1] === postId, { signal: AbortSignal.timeout(8000), bytes });
@@ -355,20 +355,32 @@ async function readRedditMedia(original, maxBytes) {
     const $ = load(body.toString('utf8'), { scriptingEnabled: false });
     const post = $(`#t3_${postId}-embed-wrapper #embed-container`).first();
     if (post.length === 0) return { kind: 'unavailable' };
-    const player = post.find(`shreddit-player[post-id="t3_${postId}"]`).first();
-    if (player.length > 0) {
-        const video = safeURL(player.attr('src'), target => target.hostname === redditVideoHost);
+    const parts = [];
+    const selector = `shreddit-player[post-id="t3_${postId}"], shreddit-aspect-ratio img[src]`;
+    const signal = AbortSignal.timeout(10_000);
+    for (const element of post.find(selector).toArray()) {
+        const node = $(element);
+        if (node.is('img')) {
+            if (node.closest('shreddit-player').length > 0) continue;
+            const image = safeURL(node.attr('src'), target => redditPhotoHosts.includes(target.hostname));
+            if (image) parts.push({ image: image.href });
+            continue;
+        }
+        const video = safeURL(node.attr('src'), target => target.hostname === redditVideoHost);
         const videoId = /^\/([a-z0-9]+)\/HLSPlaylist\.m3u8$/i.exec(video?.pathname ?? '')?.[1];
-        return videoId ? readRedditVideo(videoId, maxBytes) : { kind: 'unavailable' };
+        if (!videoId) return { kind: 'incomplete' };
+        const clip = await readRedditVideo(videoId, maxBytes, signal);
+        if (clip.kind !== 'video') return { kind: 'incomplete' };
+        parts.push({ video: true, tracks: clip.tracks, duration: clip.duration });
     }
-    const photos = post.find('shreddit-aspect-ratio img[src]').toArray().map(element => ({
-        image: safeURL($(element).attr('src'), target => redditPhotoHosts.includes(target.hostname))?.href,
-    }));
-    return selectPostMedia(photos);
+    return selectPostMedia(parts);
 }
 
 async function readPrimaryMedia(link, maxBytes = 20 * MIB) {
     const original = new URL(link.url);
+    if (link.extractor === 'tiktok' || link.extractor === String.raw`tiktok,vm\.tiktok`) {
+        return readTikTokMedia(original, { fetchBounded, readBody });
+    }
     if (link.extractor === 'twitter.*') return readXMedia(original, maxBytes);
     if (link.extractor === 'reddit') return readRedditMedia(original, maxBytes);
     const threads = link.extractor === 'threads';
@@ -392,16 +404,20 @@ async function readPrimaryMedia(link, maxBytes = 20 * MIB) {
         const media = matchMetaPost($, postCode, maxBytes, threads);
         return media || (instagram && /\/reel\//.test(original.pathname) ? null : { kind: 'unavailable' });
     }
-    const parts = [];
-    let found = false;
+    let parts;
+    let expected = 0;
     for (const item of postObjects($)) {
         if (!Array.isArray(item.attachments)) continue;
         const permalink = safeURL(item.permalink_url || item.wwwURL, allowed);
         if (String(item.post_id) !== code && !permalink) continue;
-        found = true;
-        parts.push(...facebookParts(item.attachments));
+        // Do not concatenate repeated renditions of the same Facebook story.
+        const { parts: candidates, count } = facebookParts(item.attachments);
+        expected = Math.max(expected, count);
+        if (!parts || candidates.length > parts.length
+            || (candidates.length === parts.length && !parts.every(isAvailable))) parts = candidates;
     }
-    return found ? selectPostMedia(parts, true) : { kind: 'unavailable' };
+    if (!parts) return { kind: 'unavailable' };
+    return parts.length === expected ? selectPostMedia(parts) : { kind: 'incomplete' };
 }
 
 async function postVideoLength(url, signal = AbortSignal.timeout(5000)) {
@@ -418,24 +434,43 @@ async function downloadPostVideo(url, file, maxBytes, signal = AbortSignal.timeo
     await pipeline(limitBytes(response.body, maxBytes), createWriteStream(file));
 }
 
-async function downloadPostImages(urls, directory, parent) {
+async function normalizePhoto(data, limit) {
+    if (data.toString('ascii', 0, 4) !== 'RIFF' || data.toString('ascii', 8, 12) !== 'WEBP') return data;
+    // Some public photo CDNs return WebP even when the request prefers JPEG.
+    const sharp = require('sharp');
+    const photo = sharp(data, { limitInputPixels: 12_000_000, failOn: 'error' });
+    const result = await (async () => {
+        const metadata = await photo.metadata();
+        if (metadata.format !== 'webp' || metadata.pages > 1) return null;
+        return photo.autoOrient().flatten({ background: 'white' }).jpeg({ quality: 90 }).toBuffer();
+    })().catch(() => null);
+    if (!result) throw Object.assign(new Error('Invalid or animated WebP'), { code: 'SOCIAL_VIDEO_PHOTO_FORMAT' });
+    if (result.length > limit) {
+        throw Object.assign(new Error('Converted image exceeds byte limit'), { code: 'SOCIAL_VIDEO_FETCH_LIMIT', limit, size: result.length });
+    }
+    return result;
+}
+
+async function downloadPostImages(urls, directory, parent, offset = 0) {
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new RangeError('Invalid image offset');
     const timeout = AbortSignal.timeout(urls.length > 4 ? 60_000 : 18_000);
     const signal = parent ? AbortSignal.any([parent, timeout]) : timeout;
     const images = [];
     const bytes = 3 * MIB;
     for (const url of urls) {
-        const { response } = await fetchBounded(url, target => Boolean(photoURL(target)), {
+        const allowed = isTikTokPhotoURL(new URL(url)) ? isTikTokPhotoURL : target => Boolean(photoURL(target));
+        const { response } = await fetchBounded(url, allowed, {
             headers: {
                 accept: 'image/jpeg,image/png',
                 ...(isFacebookCrawlerPhoto(new URL(url)) && crawlerHeaders),
             },
             signal, bytes,
         });
-        const data = await readBody(response, bytes);
+        const data = await normalizePhoto(await readBody(response, bytes), bytes);
         const isJpeg = data.subarray(0, 3).equals(Buffer.from([0xFF, 0xD8, 0xFF]));
         const isPng = data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
         if (!isJpeg && !isPng) throw Object.assign(new Error('Unsupported photo encoding'), { code: 'SOCIAL_VIDEO_PHOTO_FORMAT' });
-        const name = `social-photo-${images.length + 1}.${isJpeg ? 'jpg' : 'png'}`;
+        const name = `social-photo-${offset + images.length + 1}.${isJpeg ? 'jpg' : 'png'}`;
         const file = join(directory, name);
         await writeFile(file, data);
         images.push({ file, name, contentType: isJpeg ? 'image/jpeg' : 'image/png' });

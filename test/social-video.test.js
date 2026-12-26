@@ -7,7 +7,7 @@ const { join } = require('node:path');
 const { viplevelCheckGroup, viplevelCheckUser } = require('../modules/patreon/veryImportantPerson');
 const { acquireVideoLease, reserveVideoQuota } = require('../modules/chat/social-video-quota');
 const { readPrimaryMedia, postVideoLength, downloadPostVideo, downloadPostImages } = require('../modules/chat/social-post-media');
-const { findSocialVideoLink, handleSocialVideo, VideoAttachmentReadError } = require('../modules/chat/social-video');
+const { findSocialVideoLink, handleSocialVideo, formatSocialVideoSuccess, VideoAttachmentReadError } = require('../modules/chat/social-video');
 const { socialVideoInput, telegramVideoReply } = require('../modules/chat/telegram-social-video');
 
 jest.mock('node:child_process', () => ({ execFile: jest.fn() }));
@@ -175,7 +175,7 @@ test('does not present a partial Instagram download as a complete post', async (
     readPrimaryMedia.mockResolvedValue({ kind: 'incomplete' });
     const request = telegram({ text: '.video ' + instagramUrl, deleteCommand: jest.fn() });
     await handleSocialVideo(request);
-    expect(request.sendText).toHaveBeenCalledWith(expect.stringMatching(/未能.*完整.*Instagram/));
+    expect(request.sendText).toHaveBeenCalledWith(expect.stringMatching(/未能.*完整.*貼文附件/));
     expect(request.sendMedia).not.toHaveBeenCalled();
     expect(request.deleteCommand).not.toHaveBeenCalled();
     expect(refund).toHaveBeenCalledWith({ keepUpload: false });
@@ -198,13 +198,107 @@ test('does not send half an album when a CDN download fails and removes staged p
     await expect(stat(downloadPostImages.mock.calls[0][1])).rejects.toHaveProperty('code', 'ENOENT');
 });
 
-test('rejects a carousel above the scratch budget with the item limit', async () => {
-    readPrimaryMedia.mockResolvedValue({ kind: 'albumLimit', limit: 20 });
-    const request = telegram({ text: '.video ' + instagramUrl });
+test.each([
+    'https://www.instagram.com/p/example/',
+    'https://www.threads.com/@author/post/example',
+    'https://www.facebook.com/author/posts/123/',
+    'https://x.com/example/status/123',
+    'https://www.reddit.com/comments/abc/',
+    'https://www.tiktok.com/@example/photo/123',
+])('does not truncate photo sets at 4 or 20 for %s', async url => {
+    process.env.SOCIAL_VIDEO_THREADS_ENABLED = 'true';
+    const urls = Array.from({ length: 23 }, (_, i) => 'https://scontent.cdninstagram.com/' + i + '.jpg');
+    readPrimaryMedia.mockResolvedValue({ kind: 'images', urls });
+    jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(Uint8Array.from([0xFF, 0xD8, 0xFF, 1])));
+    downloadPostImages.mockImplementation(jest.requireActual('../modules/chat/social-post-media').downloadPostImages);
+    const request = telegram({ text: '.video ' + url });
     await handleSocialVideo(request);
+    expect(request.sendText).not.toHaveBeenCalled();
+    expect(request.sendMedia.mock.calls.map(([x]) => x.attachments.length)).toEqual([10, 10, 3]);
+    expect(request.sendMedia.mock.calls.flatMap(([x]) => x.attachments.map(a => a.name)))
+        .toEqual(urls.map((_, i) => 'social-photo-' + (i + 1) + '.jpg'));
+    expect(reserveVideoQuota).toHaveBeenCalledTimes(1);
+});
+
+test.each([['Discord', '456'], ['Telegram', -100_123]])('%s sends every large video, clearing scratch between batches', async (platform, groupId) => {
+    const items = Array.from({ length: 5 }, (_, i) => ({ video: true, url: 'https://video.twimg.com/' + i + '.mp4' }));
+    readPrimaryMedia.mockResolvedValue({ kind: 'album', items });
+    const request = telegram({ platform, groupId, text: '.video https://x.com/example/status/123', deleteCommand: jest.fn() });
+    const names = [];
+    let previous;
+    downloadPostVideo.mockImplementation(async (_url, file) => {
+        if (previous) await expect(stat(previous)).rejects.toHaveProperty('code', 'ENOENT');
+        await writeFile(file, 'source');
+    });
+    const mockTool = execFile.getMockImplementation();
+    execFile.mockImplementation((cmd, args, options, callback) => {
+        if (cmd !== 'ffmpeg') return mockTool(cmd, args, options, callback);
+        const file = args.at(-1);
+        void writeFile(file, 'video').then(() => truncate(file, 16 * 1024 * 1024)).then(() => callback(null, {}), callback);
+    });
+    request.sendMedia.mockImplementation(async ({ attachments }) => {
+        previous = attachments[0].file;
+        names.push(...attachments.map(item => item.name));
+    });
+    await handleSocialVideo(request);
+    expect(request.sendText).not.toHaveBeenCalled();
+    expect(names).toEqual(items.map((_, i) => 'social-video-' + (i + 1) + '.mp4'));
+    expect(request.sendMedia).toHaveBeenCalledTimes(5);
+    expect(request.deleteCommand).toHaveBeenCalledTimes(1);
+    expect(reserveVideoQuota).toHaveBeenCalledTimes(1);
+});
+
+test('keeps the original positions of mixed photos and videos across a message boundary', async () => {
+    const items = Array.from({ length: 13 }, (_, i) => i % 2
+        ? { video: true, url: 'https://video.twimg.com/' + i + '.mp4' }
+        : { image: 'https://pbs.twimg.com/media/' + i + '.jpg' });
+    readPrimaryMedia.mockResolvedValue({ kind: 'album', items });
+    jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(Uint8Array.from([0xFF, 0xD8, 0xFF])));
+    downloadPostImages.mockImplementation(jest.requireActual('../modules/chat/social-post-media').downloadPostImages);
+    downloadPostVideo.mockImplementation((_url, file) => writeFile(file, 'clip'));
+    const request = telegram({ text: '.video https://www.threads.com/@author/post/example' });
+    process.env.SOCIAL_VIDEO_THREADS_ENABLED = 'true';
+    await handleSocialVideo(request);
+    expect(request.sendText).not.toHaveBeenCalled();
+    expect(request.sendMedia.mock.calls.map(([x]) => x.attachments.length)).toEqual([10, 3]);
+    expect(request.sendMedia.mock.calls.flatMap(([x]) => x.attachments.map(file => file.name))).toEqual(
+        items.map((item, i) => item.video ? 'social-video-' + (i + 1) + '.mp4' : 'social-photo-' + (i + 1) + '.jpg'));
+    expect(request.sendMedia.mock.calls[1][0].batch).toEqual({ start: 11, end: 13, total: 13, photos: false });
+});
+
+test('reports confirmed progress on a later download failure and never sends the remainder', async () => {
+    const items = Array.from({ length: 12 }, (_, i) => ({ video: true, watchId: String(i + 100) }));
+    readPrimaryMedia.mockResolvedValue({ kind: 'album', items });
+    const tool = execFile.getMockImplementation();
+    execFile.mockImplementation((cmd, args, options, callback) => {
+        if (args.at(-1) === 'https://www.facebook.com/watch/?v=110') return callback(new Error('missing clip'));
+        return tool(cmd, args, options, callback);
+    });
+    const request = telegram({ text: '.video https://www.facebook.com/author/posts/123/', deleteCommand: jest.fn() });
+    await handleSocialVideo(request);
+    expect(request.sendMedia).toHaveBeenCalledTimes(1);
+    expect(request.sendText).toHaveBeenCalledWith(expect.stringMatching(/已確認傳送 10 項附件.*共 12/));
+    expect(request.deleteCommand).not.toHaveBeenCalled();
+    expect(refund).not.toHaveBeenCalled();
+    expect(execFile.mock.calls.some(([, args]) => args.at(-1) === 'https://www.facebook.com/watch/?v=111')).toBe(false);
+});
+
+test('warns when X exposes only a single fallback video without an attachment list', async () => {
+    const url = 'https://x.com/author/status/123';
+    const request = telegram({ text: '.video ' + url });
+    await handleSocialVideo(request);
+    const [{ batch }] = request.sendMedia.mock.calls[0];
+    expect(formatSocialVideoSuccess('@Test', url, batch)).toBe(
+        '@Test 已下載 1 段影片。X 未提供完整附件清單，請核對原帖有沒有其他相片或影片。\n' + url);
+});
+
+test('never falls back to downloading the entire post for an unidentified album clip', async () => {
+    readPrimaryMedia.mockResolvedValue({ kind: 'album', items: [{ video: true, url: undefined }, { image: 'x' }] });
+    const request = telegram({ text: '.video https://www.facebook.com/author/posts/123/' });
+    await handleSocialVideo(request);
+    expect(request.sendText).toHaveBeenCalledWith(expect.stringContaining('完整'));
+    expect(execFile).not.toHaveBeenCalled();
     expect(request.sendMedia).not.toHaveBeenCalled();
-    expect(request.sendText).toHaveBeenCalledWith(expect.stringContaining('超過 20 項附件上限'));
-    expect(refund).toHaveBeenCalledWith({ keepUpload: false });
 });
 
 test('stops after a rejected second batch, reports confirmed items and retains the command and charge', async () => {

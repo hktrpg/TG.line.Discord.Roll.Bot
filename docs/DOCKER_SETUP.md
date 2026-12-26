@@ -9,20 +9,24 @@ Also see [roll-worker.md](./roll-worker.md) for Gateway / Primary / Standby nami
 
 ## VIP social video reposts
 
-Paste a public Facebook Reel or post, Instagram Reel or post, Threads post, X
-video post, or TikTok video. HKTRPG replies in the same chat, topic or channel.
-It processes the first supported link. Instagram photo carousels include all
-photos in post order, up to 20. A link with `?img_index=13` still selects the
-whole post. Mixed Instagram carousels preserve photos and playable videos
-in order within the existing combined media budget. Facebook and Threads
-retain their four-item album limit. Facebook cards attached to the main
-post can supply a preview image. Replies and quoted posts are ignored.
+Use `.video <link>` in Telegram or Discord. The first supported public link
+selects one post. For Instagram, Facebook, Threads, X and Reddit, the bot
+sends all photos and videos exposed by the main post in their original order.
+It also supports TikTok photo posts and videos, and individual YouTube videos
+and Shorts. An Instagram link with `?img_index=13` selects the whole post.
+Replies, quoted posts, playlists and alternate video renditions are excluded.
+When only the single-video extractor is available, the bot cannot verify
+the full attachment list. A login wall or partial public preview can prevent
+the bot from retrieving an album.
 
-The bot prepares the photos before sending them in batches of up to ten,
-splitting earlier if needed to fit the platform's byte budget. A 20-photo
-post that fits in two batches uses one quota slot. If a later batch fails,
-the bot reports how many items the platform confirmed, keeps the command
-and counts the request once. Retrying starts from the first item.
+Each batch carries up to ten files and must fit the platform byte budget.
+The bot can split earlier to make room for the next video in scratch storage.
+Photo-only posts are prepared in windows of up to 20, then the files are
+released before preparing more. For example, 23 small photos arrive as
+10, 10 and 3. The entire post uses one quota slot. If a later download or
+upload fails, the bot reports how many items the platform confirmed, keeps
+the command and counts the request once. Retrying starts from the first item.
+Albums have a shared 180-second processing and delivery deadline.
 
 1. Install the project dependencies with `corepack yarn install --frozen-lockfile`
    or build the Docker image. This installs the gateway's private copies of
@@ -45,8 +49,9 @@ needs personal VIP. The bot must be able to read messages and attach files.
 To receive `.video` in Telegram groups, make the bot a group admin or disable
 its BotFather privacy mode. If the bot cannot receive `.video`, use
 `/video@BotUsername <link>` to address the bot explicitly. Threads accepts
-public post and `/share/` links. Images must be JPEG or PNG and at most 3 MiB
-each. A provider login wall can prevent retrieval.
+public post and `/share/` links. Each image must fit within 3 MiB.
+JPEG and PNG files are passed through. Static WebP images are converted
+to JPEG before sending.
 
 Both gateways must use the same MongoDB database. All Discord clusters and
 shards share one job slot with the Telegram gateway. The slot and daily counters

@@ -29,6 +29,32 @@ function clip(url) {
 
 afterEach(() => jest.restoreAllMocks());
 
+test('resolves a TikTok share through the public reader and prepares a static WebP slide for chat', async () => {
+    const sharp = require('sharp');
+    const url = 'https://p16-sign.tiktokcdn.com/image.webp';
+    const post = { id: '123', imagePost: { images: [{ imageURL: { urlList: [url] } }] } };
+    const html = '<script id="SIGI_STATE">' + JSON.stringify({ ItemModule: { 123: post } }) + '</script>';
+    const webp = await sharp({ create: { width: 12, height: 16, channels: 3, background: 'green' } }).webp().toBuffer();
+    const fetcher = jest.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: 'https://www.tiktok.com/@demo/photo/123' } }))
+        .mockResolvedValueOnce(new Response(html))
+        .mockResolvedValueOnce(new Response(webp))
+        .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: 'https://example.org/slide.webp' } }));
+    const result = await readPrimaryMedia({ url: 'https://vm.tiktok.com/test/', extractor: String.raw`tiktok,vm\.tiktok` });
+    expect(result).toEqual({ kind: 'images', urls: [url] });
+    const directory = await mkdtemp(join(tmpdir(), 'test-tiktok-photo-'));
+    try {
+        const [file] = await downloadPostImages(result.urls, directory, undefined, 20);
+        expect(file.name).toBe('social-photo-21.jpg');
+        const data = await readFile(file.file);
+        await expect(sharp(data).metadata()).resolves.toMatchObject({ width: 12, height: 16, format: 'jpeg' });
+        await expect(downloadPostImages(result.urls, directory)).rejects.toThrow('Unexpected media host');
+        expect(fetcher).toHaveBeenCalledTimes(4);
+    } finally {
+        await rm(directory, { recursive: true, force: true });
+    }
+});
+
 test('leaves YouTube watch URLs with numeric IDs to the video extractor', async () => {
     const fetch = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected page request'));
     await expect(readPrimaryMedia({ url: 'https://www.youtube.com/watch?v=12345678901', extractor: 'youtube' })).resolves.toBeNull();
@@ -143,11 +169,26 @@ test('rejects a truncated Instagram carousel or a missing photo instead of repor
     const post = { shortcode: 'PhotoSet123', media_type: 8, carousel_media: [image(photo), image('https://example.org/not-allowed.jpg')] };
     jest.spyOn(globalThis, 'fetch')
         .mockResolvedValueOnce(page(post))
-        .mockResolvedValueOnce(page({ ...post, carousel_media: [image(photo)], carousel_media_count: 20 }))
-        .mockResolvedValueOnce(page({ ...post, carousel_media: Array.from({ length: 21 }, () => image(photo)) }));
+        .mockResolvedValueOnce(page({ ...post, carousel_media: [image(photo)], carousel_media_count: 20 }));
     await expect(readPrimaryMedia(instagramPost)).resolves.toEqual({ kind: 'incomplete' });
     await expect(readPrimaryMedia(instagramPost)).resolves.toEqual({ kind: 'incomplete' });
-    await expect(readPrimaryMedia(instagramPost)).resolves.toEqual({ kind: 'albumLimit', limit: 20 });
+});
+
+test('does not truncate a carousel at the former 20-item scratch budget', async () => {
+    const urls = [...instagramPhotos, photo];
+    jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(page({
+        shortcode: 'PhotoSet123', media_type: 8, carousel_media: urls.map(image),
+    }));
+    await expect(readPrimaryMedia(instagramPost)).resolves.toEqual({ kind: 'images', urls });
+});
+
+test('keeps every video when the Instagram carousel has no photos', async () => {
+    jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(page({
+        code: 'PhotoSet123', media_type: 8, carousel_media: [clip(video), clip(other)],
+    }));
+    await expect(readPrimaryMedia(instagramPost)).resolves.toEqual({
+        kind: 'album', items: [expect.objectContaining({ url: video }), expect.objectContaining({ url: other })],
+    });
 });
 
 test('keeps photos on either side of a playable Instagram clip and excludes video thumbnails', async () => {
@@ -164,12 +205,27 @@ test('keeps photos on either side of a playable Instagram clip and excludes vide
     });
 });
 
-test('keeps the existing Threads photo limit independent of Instagram', async () => {
+test('keeps all Threads photos in the source order', async () => {
     jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(page({
         code: 'target', media_type: 8, carousel_media: instagramPhotos.map(image),
     }));
     await expect(readPrimaryMedia({ url: 'https://www.threads.com/@author/post/target', extractor: 'threads' }))
-        .resolves.toEqual({ kind: 'images', urls: instagramPhotos.slice(0, 4) });
+        .resolves.toEqual({ kind: 'images', urls: instagramPhotos });
+});
+
+test('uses a complete inline Threads carousel once even with duplicate preview records', async () => {
+    const link = { url: 'https://www.threads.com/@author/post/target', extractor: 'threads' };
+    const pictures = instagramPhotos.slice(0, 5);
+    const media = { media_type: 8, carousel_media_count: 6, carousel_media: [...pictures.map(image), clip(video)] };
+    const preview = { ...media, carousel_media: media.carousel_media.slice(0, 4) };
+    const post = { code: 'target', media_type: 19, text_post_app_info: { linked_inline_media: media } };
+    jest.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(page([post, post, { ...preview, code: 'target' }]))
+        .mockResolvedValueOnce(page({ ...preview, code: 'target' }));
+    await expect(readPrimaryMedia(link)).resolves.toEqual({
+        kind: 'album', items: [...pictures.map(url => ({ image: url })), expect.objectContaining({ url: video })],
+    });
+    await expect(readPrimaryMedia(link)).resolves.toEqual({ kind: 'incomplete' });
 });
 
 test('prefers an Instagram Reel video to its cover image', async () => {
@@ -221,7 +277,7 @@ test('does not substitute the video thumbnail if the post says it has a video an
         node: { code: 'target', media_type: 8, carousel_media: [image(photo), clip('https://unrelated.example/video.mp4')] },
     }));
     await expect(readPrimaryMedia({ url: 'https://www.threads.com/@author/post/target', extractor: 'threads' }))
-        .resolves.toMatchObject({ kind: 'video' });
+        .resolves.toEqual({ kind: 'incomplete' });
 });
 
 test('matches a Facebook pfbid permalink to the numeric story and downloads its crawler photo', async () => {
@@ -263,6 +319,29 @@ test('reads the requested Facebook group post and keeps its video and photo', as
         });
 });
 
+test('preserves nested Facebook attachments beyond four, detects incomplete previews and ignores duplicates', async () => {
+    const link = { url: 'https://www.facebook.com/page/posts/123/', extractor: 'facebook.*' };
+    const photos = instagramPhotos.slice(0, 5);
+    const nodes = [
+        ...photos.map(uri => ({ media: { __typename: 'Photo', image: { uri } } })),
+        { media: { __typename: 'Video', id: '111' } },
+        { media: { __typename: 'Video', browser_native_hd_url: video } },
+    ];
+    const album = { count: nodes.length, nodes };
+    const story = { post_id: '123', attachments: [{ styles: { attachment: { all_subattachments: album } } }] };
+    const preview = { post_id: '123', attachments: [{ all_subattachments: { ...album, nodes: nodes.slice(0, 4) } }] };
+    const truncated = { ...preview, attachments: [{ all_subattachments: { nodes: nodes.slice(0, 6) } }] };
+    jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(page([story, story, preview])).mockResolvedValueOnce(page([preview, truncated]));
+    await expect(readPrimaryMedia(link)).resolves.toEqual({
+        kind: 'album', items: [
+            ...photos.map(url => ({ image: url })),
+            expect.objectContaining({ video: true, watchId: '111' }),
+            expect.objectContaining({ video: true, url: video }),
+        ],
+    });
+    await expect(readPrimaryMedia(link)).resolves.toEqual({ kind: 'incomplete' });
+});
+
 test('keeps the original aspect ratio when choosing a smaller Threads image', async () => {
     const portrait = 'https://scontent.cdninstagram.com/portrait.jpg';
     jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(page({ post: {
@@ -299,14 +378,25 @@ test('reads X photos from the requested public post and ignores the quoted post'
     const url = 'https://pbs.twimg.com/media/target.jpg';
     jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
         id_str: '123',
-        mediaDetails: [{ type: 'photo', media_url_https: url }, { type: 'photo', media_url_https: 'https://unrelated.example/photo.jpg' }],
+        mediaDetails: [{ type: 'photo', media_url_https: url }],
         quoted_tweet: { mediaDetails: [{ type: 'photo', media_url_https: 'https://pbs.twimg.com/media/quote.jpg' }] },
     }));
     await expect(readPrimaryMedia({ url: 'https://x.com/user/status/123/photo/1', extractor: 'twitter.*' }))
         .resolves.toEqual({ kind: 'images', urls: [url] });
 });
 
-test('chooses a bounded X MP4 rendition ahead of any attached photo', async () => {
+test('fails closed on foreign X photo URLs in the album', async () => {
+    jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
+        id_str: '123', mediaDetails: [
+            { type: 'photo', media_url_https: 'https://pbs.twimg.com/media/target.jpg' },
+            { type: 'photo', media_url_https: 'https://unrelated.example/photo.jpg' },
+        ],
+    }));
+    await expect(readPrimaryMedia({ url: 'https://x.com/user/status/123', extractor: 'twitter.*' }))
+        .resolves.toEqual({ kind: 'incomplete' });
+});
+
+test('chooses a bounded X MP4 rendition for each clip alongside the attached photo', async () => {
     const url = 'https://video.twimg.com/clip/small.mp4';
     jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
         id_str: '123',
@@ -317,10 +407,15 @@ test('chooses a bounded X MP4 rendition ahead of any attached photo', async () =
                 { content_type: 'video/mp4', bitrate: 5_000_000, url: 'https://video.twimg.com/clip/big.mp4' },
                 { content_type: 'video/mp4', bitrate: 500_000, url },
             ] } },
+            { type: 'animated_gif', video_info: { variants: [{ content_type: 'video/mp4', url: 'https://video.twimg.com/animated.mp4' }] } },
         ],
     }));
     await expect(readPrimaryMedia({ url: 'https://x.com/user/status/123', extractor: 'twitter.*' }, 2 * 1024 * 1024))
-        .resolves.toEqual({ kind: 'video', url, duration: 20 });
+        .resolves.toEqual({ kind: 'album', items: [
+            { image: 'https://pbs.twimg.com/media/target.jpg' },
+            { video: true, url, duration: 20 },
+            { video: true, url: 'https://video.twimg.com/animated.mp4' },
+        ] });
 });
 
 test('keeps only the main Reddit embed images in album order', async () => {
@@ -339,6 +434,28 @@ test('keeps only the main Reddit embed images in album order', async () => {
     await expect(readPrimaryMedia({ url: 'https://www.reddit.com/r/aww/comments/abc/album/', extractor: 'reddit' }))
         .resolves.toEqual({ kind: 'images', urls: [first, second] });
     expect(fetcher).toHaveBeenCalledWith('https://embed.reddit.com/r/aww/comments/abc/album/', expect.anything());
+});
+
+test('keeps all Reddit gallery photos and players in DOM order, excluding player covers and other posts', async () => {
+    const photos = Array.from({ length: 5 }, (_, i) => 'https://i.redd.it/p' + i + '.jpg');
+    const player = id => `<shreddit-player post-id="t3_abc" src="https://v.redd.it/${id}/HLSPlaylist.m3u8">
+        <img src="https://i.redd.it/thumbnail.jpg"></shreddit-player>`;
+    const pageHtml = `<div id="t3_abc-embed-wrapper"><div id="embed-container"><shreddit-aspect-ratio>
+        ${player('first')}${photos.map(src => '<img src="' + src + '">').join('')}${player('last')}
+        <shreddit-player post-id="t3_zzz" src="https://v.redd.it/other/HLSPlaylist.m3u8"></shreddit-player>
+        </shreddit-aspect-ratio></div></div>`;
+    const manifest = '<MPD type="static"><Period><Representation codecs="avc1.123"><BaseURL>DASH_360.mp4</BaseURL></Representation></Period></MPD>';
+    const fetcher = jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(pageHtml))
+        .mockResolvedValueOnce(new Response(manifest)).mockResolvedValueOnce(new Response(manifest));
+    await expect(readPrimaryMedia({ url: 'https://www.reddit.com/gallery/abc', extractor: 'reddit' })).resolves.toEqual({
+        kind: 'album', items: [
+            expect.objectContaining({ video: true, tracks: { video: 'https://v.redd.it/first/DASH_360.mp4' } }),
+            ...photos.map(url => ({ image: url })),
+            expect.objectContaining({ video: true, tracks: { video: 'https://v.redd.it/last/DASH_360.mp4' } }),
+        ],
+    });
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(fetcher).toHaveBeenCalledWith('https://embed.reddit.com/comments/abc/', expect.anything());
 });
 
 test('selects a native Reddit video and its separate audio without opening foreign tracks', async () => {
@@ -371,6 +488,9 @@ test('validates CDN redirects and writes only supported image formats within the
         await expect(downloadPostImages([photo], directory)).rejects.toThrow('too large');
         const [attachment] = await downloadPostImages([photo], directory);
         expect(attachment).toMatchObject({ name: 'social-photo-1.jpg', contentType: 'image/jpeg' });
+        fetcher.mockResolvedValueOnce(new Response(Buffer.from([255, 216, 255, 2])));
+        const [next] = await downloadPostImages([photo], directory, undefined, 10);
+        expect(next.name).toBe('social-photo-11.jpg');
         await expect(readFile(attachment.file)).resolves.toEqual(Buffer.from([255, 216, 255, 1]));
     } finally {
         await rm(directory, { recursive: true, force: true });

@@ -114,6 +114,11 @@ const sources = [
     },
     {
         extractor: String.raw`tiktok,vm\.tiktok`,
+        hosts: ['tiktok.com', 'www.tiktok.com', 'm.tiktok.com'],
+        path: /^\/t\/[\w-]+\/?$/,
+    },
+    {
+        extractor: String.raw`tiktok,vm\.tiktok`,
         hosts: ['vm.tiktok.com', 'vt.tiktok.com'],
         path: /^\/[\w-]+\/?$/,
     },
@@ -751,6 +756,23 @@ async function handleSocialVideo({
     let delivered = 0;
     let photoCount = 0;
     let stage = 'eligibility';
+    async function deliver(options) {
+        stage = 'upload';
+        const receipt = await sendMedia(options);
+        const expected = options.attachments.length;
+        // Telegram returns an array for media groups and a Message for one file.
+        // Discord may also attach the source URL as a text file.
+        let confirmed;
+        if (telegram && Array.isArray(receipt)) confirmed = receipt.length;
+        if (!telegram && Array.isArray(receipt?.attachments)) {
+            confirmed = receipt.attachments.filter(file => file.filename !== 'source-link.txt').length;
+        }
+        if (confirmed !== undefined && confirmed !== expected) {
+            if (confirmed < expected) delivered += confirmed;
+            throw new VideoRequestError('平台回報的附件數量與上傳數量不符。請先核對已收到的檔案，避免重複傳送。');
+        }
+        delivered += expected;
+    }
     try {
         const { viplevelCheckGroup, viplevelCheckUser } = require('../patreon/veryImportantPerson');
         const groupLevel = groupId ? await viplevelCheckGroup(String(groupId), platform) : 0;
@@ -824,8 +846,8 @@ async function handleSocialVideo({
             if (post.extractor === 'instagram.*' && /\/reel\//.test(new URL(post.url).pathname)) return null;
             throw error;
         });
-        if (!primary && post.extractor === 'twitter.*') {
-            primary = await recoverXMedia(post, directory, config.maxBytes);
+        if (post.extractor === 'twitter.*' && (!primary || primary.kind === 'empty')) {
+            primary = await recoverXMedia(post, directory, config.maxBytes) ?? primary;
         }
         if (primary?.kind === 'unavailable' && post.extractor === 'facebook.*'
             && facebookGroupPostRoute.test(new URL(post.url).pathname)) {
@@ -861,9 +883,7 @@ async function handleSocialVideo({
                 signal.throwIfAborted();
                 attachments = files;
                 const batch = { start: delivered + 1, end: delivered + files.length, total, photos: photoCount > 0 };
-                stage = 'upload';
-                await sendMedia({ attachments, url: link.url, signal, ...(files.length < total && { batch }) });
-                delivered += files.length;
+                await deliver({ attachments, url: link.url, signal, ...(files.length < total && { batch }) });
                 stage = 'download';
                 if (delivered < total) {
                     for (const { file } of files) await rm(file, { force: true });
@@ -872,9 +892,8 @@ async function handleSocialVideo({
         } else {
             attachments = photoCount ? await downloadPostImages(primary.urls, directory)
                 : [await downloadSocialVideo(post, directory, config.maxBytes, primary, { signal: AbortSignal.timeout(140_000) })];
-            stage = 'upload';
             const unverified = !primary && post.extractor === 'twitter.*';
-            await sendMedia({ attachments, url: link.url, ...(unverified && { batch: { unverified } }) });
+            await deliver({ attachments, url: link.url, ...(unverified && { batch: { unverified } }) });
         }
         try {
             if (matchedCommand) await deleteCommand?.();

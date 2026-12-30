@@ -49,6 +49,22 @@ test('binds a TikTok short link to its destination post and reads the matching l
     await expect(readTikTokMedia(short, tools)).resolves.toEqual({ kind: 'images', urls: [photo] });
 });
 
+test('album review: a TikTok preview cannot hide a longer album or missing slides', async () => {
+    const second = 'https://p16-sign.tiktokcdn-us.com/second.jpg';
+    const first = page(item([slide(photo)]));
+    const full = page(item([slide(photo), slide(second)]));
+    const partial = page(item([slide(photo), null]));
+    await expect(readTikTokMedia(post, helpers(first + full))).resolves.toEqual({ kind: 'images', urls: [photo, second] });
+    await expect(readTikTokMedia(post, helpers(first + partial))).resolves.toEqual({ kind: 'incomplete' });
+    await expect(readTikTokMedia(post, helpers(partial + full))).resolves.toEqual({ kind: 'images', urls: [photo, second] });
+});
+
+test('album review: a www.tiktok.com/t/ share resolves to a full photo post', async () => {
+    const share = new URL('https://www.tiktok.com/t/Zabc/');
+    await expect(readTikTokMedia(share, helpers(page(item([slide(photo)])), [post.href])))
+        .resolves.toEqual({ kind: 'images', urls: [photo] });
+});
+
 test('a mismatched ID or missing public metadata never picks a recommendation or thumbnail', async () => {
     const data = { ...item([slide(photo)]), id: '7312345678901234568' };
     await expect(readTikTokMedia(post, helpers(page(data)))).resolves.toEqual({ kind: 'unavailable' });

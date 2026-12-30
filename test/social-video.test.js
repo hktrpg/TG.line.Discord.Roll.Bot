@@ -316,6 +316,59 @@ test.each([['Telegram', -100_123], ['Discord', '456']])('%s recovers both X phot
     await expect(stat(downloadPostImages.mock.calls[0][1])).rejects.toHaveProperty('code', 'ENOENT');
 });
 
+test.each([['Telegram', -100_123], ['Discord', '456']])('album review: %s recovers every X photo and video even when the preview is empty', async (platform, groupId) => {
+    const photo = n => ({ type: 'photo', media_url_https: 'https://pbs.twimg.com/media/' + n + '.jpg' });
+    const movie = n => ({ type: 'video', video_info: { variants: [
+        { content_type: 'video/mp4', url: 'https://video.twimg.com/' + n + '.mp4' },
+    ] } });
+    const record = media => Buffer.from(JSON.stringify({ data: { tweetResult: { result: {
+        __typename: 'Tweet', rest_id: '123', legacy: { id_str: '123', extended_entities: { media } },
+    } } } })).toString('base64');
+    const output = [record([photo(1)]), record([photo(1), movie(2), movie(3), photo(4)])].join('\n');
+    const actual = jest.requireActual('../modules/chat/social-post-media');
+    readPrimaryMedia.mockImplementationOnce(actual.readPrimaryMedia);
+    downloadPostImages.mockImplementation(actual.downloadPostImages);
+    downloadPostVideo.mockImplementation((_url, file) => writeFile(file, 'video'));
+    jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ id_str: '123', mediaDetails: [] }))
+        .mockImplementation(async () => new Response(Uint8Array.from([0xFF, 0xD8, 0xFF])));
+    execFile.mockImplementationOnce((_cmd, _args, _options, done) => done(null, { stdout: output }));
+    const request = telegram({ platform, groupId, text: '.video https://x.com/user/status/123/photo/1' });
+    request.sendMedia.mockImplementation(async ({ attachments }) => platform === 'Telegram'
+        ? attachments.map(() => ({ message_id: 1 })) : { attachments: attachments.map(a => ({ filename: a.name })) });
+    await handleSocialVideo(request);
+    expect(request.sendText).not.toHaveBeenCalled();
+    expect(request.sendMedia.mock.calls.flatMap(([m]) => m.attachments.map(a => a.name))).toEqual([
+        'social-photo-1.jpg', 'social-video-2.mp4', 'social-video-3.mp4', 'social-photo-4.jpg',
+    ]);
+    expect(downloadPostVideo.mock.calls.map(([url]) => url)).toEqual(['https://video.twimg.com/2.mp4', 'https://video.twimg.com/3.mp4']);
+});
+
+test('album review: accepts a TikTok /t/ share without its tracking query', () => {
+    expect(findSocialVideoLink('.video https://www.tiktok.com/t/Zabc/?s=11')).toMatchObject({
+        url: 'https://www.tiktok.com/t/Zabc/', extractor: String.raw`tiktok,vm\.tiktok`,
+    });
+});
+
+test.each([['Telegram', -100_123], ['Discord', '456']])('album review: %s stops on a short receipt and keeps the command', async (platform, groupId) => {
+    const request = instagramRequest(12, { platform, groupId });
+    const receipt = Array.from({ length: 9 }, (_, i) => ({ filename: (i + 1) + '.jpg' }));
+    request.sendMedia.mockResolvedValueOnce(platform === 'Telegram' ? receipt : { attachments: receipt });
+    await handleSocialVideo(request);
+    expect(request.deleteCommand).not.toHaveBeenCalled();
+    expect(request.sendMedia).toHaveBeenCalledTimes(1);
+    expect(request.sendText).toHaveBeenCalledWith(expect.stringMatching(/已確認傳送 9 張相片（共 12 張相片）.*\n.*核對/));
+    expect(refund).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledTimes(1);
+});
+
+test('album review: Discord source-link.txt is excluded from the receipt count', async () => {
+    const request = instagramRequest(2, { platform: 'Discord', groupId: '456' });
+    request.sendMedia.mockResolvedValueOnce({ attachments: [{ filename: '1.jpg' }, { filename: 'source-link.txt' }] });
+    await handleSocialVideo(request);
+    expect(request.deleteCommand).not.toHaveBeenCalled();
+    expect(request.sendText).toHaveBeenCalledWith(expect.stringContaining('已確認傳送 1 張相片'));
+});
+
 test('warns when X exposes only a single fallback video without an attachment list', async () => {
     const url = 'https://x.com/author/status/123';
     const request = telegram({ text: '.video ' + url });

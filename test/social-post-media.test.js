@@ -379,6 +379,60 @@ test('preserves nested Facebook attachments beyond four, detects incomplete prev
     await expect(readPrimaryMedia(link)).resolves.toEqual({ kind: 'incomplete' });
 });
 
+test.each([
+    ['instagram.*', 'https://www.instagram.com/p/target/'],
+    ['threads', 'https://www.threads.com/@user/post/target'],
+])('album review: %s prefers the full video to its cover even with equal slide counts', async (extractor, url) => {
+    const full = { code: 'target', media_type: 8, carousel_media: [image(photo), clip(video)] };
+    const preview = { ...full, carousel_media: [image(photo), image(photo)] };
+    const coverOnly = { code: 'target', ...image(photo), carousel_media_count: 2 };
+    jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(page([full, preview])).mockResolvedValueOnce(page(coverOnly));
+    await expect(readPrimaryMedia({ extractor, url })).resolves.toEqual({
+        kind: 'album', items: [{ image: photo }, expect.objectContaining({ video: true, url: video })],
+    });
+    await expect(readPrimaryMedia({ extractor, url })).resolves.toEqual({ kind: 'incomplete' });
+});
+
+test('album review: null Meta renditions do not hide working images or videos', async () => {
+    const first = image(photo);
+    const second = clip(video);
+    first.image_versions2.candidates.unshift(null);
+    second.video_versions.unshift(null);
+    jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(page({
+        code: 'target', media_type: 8, carousel_media: [first, second],
+    }));
+    await expect(readPrimaryMedia({ url: 'https://www.instagram.com/p/target/', extractor: 'instagram.*' }))
+        .resolves.toMatchObject({ kind: 'album', items: [{ image: photo }, { video: true, url: video }] });
+});
+
+test('album review: Facebook reads nested subattachments and rejects unidentified slides', async () => {
+    const link = { url: 'https://www.facebook.com/page/posts/123/', extractor: 'facebook.*' };
+    const picture = { media: { __typename: 'Photo', image: { uri: photo } } };
+    const movie = { media: { __typename: 'Video', browser_native_sd_url: video } };
+    const story = attachments => ({ post_id: '123', attachments });
+    const subattachments = { count: 2, nodes: [picture, movie] };
+    jest.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(page(story([{ ...picture, subattachments }])))
+        .mockResolvedValueOnce(page(story([{ all_subattachments: { count: 2, nodes: [picture, { media: { __typename: 'Unknown' } }] } }])))
+        .mockResolvedValueOnce(page([story([picture, movie]), story([picture, picture])]));
+    const expected = { kind: 'album', items: [{ image: photo }, expect.objectContaining({ video: true, url: video })] };
+    await expect(readPrimaryMedia(link)).resolves.toEqual(expected);
+    await expect(readPrimaryMedia(link)).resolves.toEqual({ kind: 'incomplete' });
+    await expect(readPrimaryMedia(link)).resolves.toEqual(expected);
+});
+
+test('album review: Reddit keeps lazy-loaded slides and excludes a nested unrelated post', async () => {
+    const first = 'https://i.redd.it/first.png';
+    const second = 'https://preview.redd.it/second.jpg';
+    jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(
+        '<div id="t3_abc-embed-wrapper"><div id="embed-container"><shreddit-aspect-ratio>'
+        + '<img data-src="' + first + '" src="https://i.redd.it/preview.jpg"><img data-src="' + second + '">'
+        + '<shreddit-post id="t3_def" post-id="t3_def"><img src="https://i.redd.it/other.jpg"></shreddit-post>'
+        + '</shreddit-aspect-ratio></div></div>'));
+    await expect(readPrimaryMedia({ url: 'https://www.reddit.com/gallery/abc', extractor: 'reddit' }))
+        .resolves.toEqual({ kind: 'images', urls: [first, second] });
+});
+
 test('keeps the original aspect ratio when choosing a smaller Threads image', async () => {
     const portrait = 'https://scontent.cdninstagram.com/portrait.jpg';
     jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(page({ post: {

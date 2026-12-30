@@ -25,6 +25,8 @@ function slideURL(slide) {
 
 function readSlides(html, id) {
     const $ = load(html, { scriptingEnabled: false });
+    let expected = 0;
+    let complete;
     for (const script of $('script#__UNIVERSAL_DATA_FOR_REHYDRATION__, script#SIGI_STATE').toArray()) {
         let data;
         try {
@@ -42,15 +44,19 @@ function readSlides(html, id) {
             if (String(item?.id) !== id) continue;
             const photos = item.imagePost?.images;
             if (!Array.isArray(photos) || photos.length === 0) continue;
+            expected = Math.max(expected, photos.length);
+            if (photos.length <= (complete?.length ?? 0)) continue;
             const urls = photos.map(slideURL);
-            return urls.every(Boolean) ? { kind: 'images', urls } : { kind: 'incomplete' };
+            if (urls.every(Boolean)) complete = urls;
         }
     }
-    return { kind: 'unavailable' };
+    if (expected === 0) return { kind: 'unavailable' };
+    return complete?.length === expected ? { kind: 'images', urls: complete } : { kind: 'incomplete' };
 }
 
 function isShortLink(url) {
-    return shortHosts.has(url.hostname) && /^\/[\w-]+\/?$/.test(url.pathname);
+    return (shortHosts.has(url.hostname) && /^\/[\w-]+\/?$/.test(url.pathname))
+        || (pageHosts.has(url.hostname) && /^\/t\/[\w-]+\/?$/.test(url.pathname));
 }
 
 async function readTikTokMedia(original, { fetchBounded, readBody }) {
@@ -63,7 +69,6 @@ async function readTikTokMedia(original, { fetchBounded, readBody }) {
     const allowed = url => {
         if (!post && isShortLink(url)) return true;
         if (!pageHosts.has(url.hostname)) return false;
-        if (!post && /^\/t\/[\w-]+\/?$/.test(url.pathname)) return true;
         const route = postRoute.exec(url.pathname);
         if (!route) return false;
         post ||= route;

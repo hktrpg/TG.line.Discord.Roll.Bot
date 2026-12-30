@@ -113,6 +113,15 @@ function isAvailable(part) {
     return Boolean(part.image || part.url || part.tracks || part.watchId);
 }
 
+// A preview can have the same length as the real album, but substitute a
+// thumbnail for a clip. Keep a single ordered record, never splice previews.
+function preferRecord(candidate, previous) {
+    if (!previous || candidate.length !== previous.length) return !previous || candidate.length > previous.length;
+    const complete = candidate.every(isAvailable);
+    if (complete !== previous.every(isAvailable)) return complete;
+    return candidate.filter(part => part.video).length > previous.filter(part => part.video).length;
+}
+
 function selectPostMedia(parts) {
     if (parts.length === 0) return { kind: 'empty' };
     // Preserve the single-video fallback for providers with a separate video extractor.
@@ -158,8 +167,8 @@ function metaParts(post, maxBytes, threads) {
     const items = post.carousel_media?.length ? post.carousel_media : [post];
     return items.map(item => {
         if (item.media_type === 2 || item.video_versions?.length || item.video_dash_manifest) {
-            const candidates = (item.video_versions || [])
-                .map(version => ({ ...version, url: mediaURL(version.url) })).filter(version => version.url);
+            const candidates = (Array.isArray(item.video_versions) ? item.video_versions : [])
+                .map(version => ({ ...version, url: mediaURL(version?.url) })).filter(version => version.url);
             const preferred = candidates.find(version => Math.min(version.width, version.height) <= 720);
             return {
                 video: true, url: preferred?.url || candidates[0]?.url,
@@ -167,8 +176,9 @@ function metaParts(post, maxBytes, threads) {
             };
         }
         if (item.media_type === 1) {
-            const candidates = (item.image_versions2?.candidates || [])
-                .map(candidate => ({ ...candidate, url: mediaURL(candidate.url) })).filter(candidate => candidate.url);
+            const images = item.image_versions2?.candidates;
+            const candidates = (Array.isArray(images) ? images : [])
+                .map(candidate => ({ ...candidate, url: mediaURL(candidate?.url) })).filter(candidate => candidate.url);
             if (threads) return { image: threadsPhoto(candidates, item) };
             const preferred = candidates.find(candidate => Math.max(candidate.width, candidate.height) <= 1600);
             return { image: preferred?.url || candidates[0]?.url };
@@ -184,12 +194,21 @@ function facebookParts(attachments) {
     while (pending.length > 0) {
         const attachment = pending.pop();
         const styled = attachment?.styles?.attachment;
-        const album = attachment?.all_subattachments || styled?.all_subattachments;
-        if (album?.nodes?.length || album?.count > 0 || album?.page_info?.has_next_page) {
-            const nodes = Array.isArray(album.nodes) ? album.nodes : [];
-            // A missing entry cannot be replaced by the album's cover photo.
+        const albums = [attachment?.all_subattachments, styled?.all_subattachments,
+            attachment?.subattachments, styled?.subattachments];
+        let nodes = [];
+        let expected = 0;
+        for (const album of albums) {
+            if (!album) continue;
+            const entries = Array.isArray(album.nodes) ? album.nodes : [];
             const count = Number(album.count);
-            missing += Math.max(Number.isInteger(count) ? count - nodes.length : 0, album.page_info?.has_next_page ? 1 : 0);
+            expected = Math.max(expected, Number.isInteger(count) ? count : 0,
+                entries.length + (album.page_info?.has_next_page ? 1 : 0));
+            if (entries.length > nodes.length) nodes = entries;
+        }
+        if (expected > 0) {
+            // A missing entry cannot be replaced by the album's cover photo.
+            missing += expected - nodes.length;
             for (let i = nodes.length - 1; i >= 0; i--) pending.push(nodes[i]);
             continue;
         }
@@ -202,7 +221,7 @@ function facebookParts(attachments) {
             parts.push({ image: photoURL(media.photo_image?.uri) || photoURL(media.image?.uri) });
         } else if (media?.__typename === 'GenericAttachmentMedia' && attachment.target?.__typename === 'ExternalUrl') {
             parts.push({ image: mediaURL(media.large_share_image?.uri) });
-        } else if (!attachment || !media) {
+        } else {
             missing++;
         }
     }
@@ -241,15 +260,15 @@ function matchMetaPost($, code, maxBytes, threads) {
         }
         if (!code || (item.code !== code && item.shortcode !== code)) continue;
         const media = threads && item.media_type === 19 ? threadsAttachment(item.text_post_app_info) : item;
-        if (media?.media_type === 8 || media?.carousel_media?.length) {
+        if (media?.media_type === 8 || media?.carousel_media?.length || Number(media?.carousel_media_count) > 1) {
             // A post may appear in separate summary, preview and full records.
             // Pick one complete array, preserving positions even if two slides share a URL.
             const slides = Array.isArray(media.carousel_media) ? media.carousel_media : [];
             const count = Number(media.carousel_media_count);
             carouselCount = Math.max(carouselCount, Number.isInteger(count) ? count : 0, slides.length, 1);
-            if (slides.length > (carousel?.length ?? 0) && slides.every(Boolean)) {
+            if (slides.length > 0 && slides.length >= (carousel?.length ?? 0) && slides.every(Boolean)) {
                 const candidates = metaParts(media, maxBytes, threads);
-                if (candidates.every(isAvailable)) carousel = candidates;
+                if (candidates.every(isAvailable) && preferRecord(candidates, carousel)) carousel = candidates;
             }
         } else if ([1, 2].includes(media?.media_type)
             && (media.image_versions2 || media.video_versions || media.video_dash_manifest)) {
@@ -294,7 +313,7 @@ async function readXMedia(original, maxBytes) {
         throw error;
     }
     if (post?.id_str !== id || !Array.isArray(post.mediaDetails)) return null;
-    return selectXMedia(post.mediaDetails, maxBytes);
+    return selectXMedia(xMediaParts(post.mediaDetails, maxBytes));
 }
 
 function readXExtractorMedia(url, stdout, maxBytes) {
@@ -302,6 +321,7 @@ function readXExtractorMedia(url, stdout, maxBytes) {
     if (!id || typeof stdout !== 'string' || stdout.length > 2 * MIB) return null;
     // yt-dlp can report "no video" after receiving the complete public photo list.
     // Only inspect the requested tweet, never quoted posts, replies or unrelated pages.
+    let best;
     for (const line of stdout.split(/\r?\n/)) {
         if (line.length > Math.ceil(MIB / 3) * 4 || !/^[\dA-Za-z+/]+={0,2}$/.test(line)) continue;
         let result;
@@ -312,12 +332,19 @@ function readXExtractorMedia(url, stdout, maxBytes) {
         }
         if (result?.__typename !== 'Tweet' || result.rest_id !== id || result.legacy?.id_str !== id) continue;
         const media = result.legacy.extended_entities?.media;
-        if (Array.isArray(media) && media.length > 0) return selectXMedia(media, maxBytes);
+        if (!Array.isArray(media) || media.length === 0) continue;
+        const parts = xMediaParts(media, maxBytes);
+        if (preferRecord(parts, best)) best = parts;
     }
-    return null;
+    return best ? selectXMedia(best) : null;
 }
 
-function selectXMedia(details, maxBytes) {
+function selectXMedia(parts) {
+    if (parts.length === 1 && parts[0].video && !parts[0].url) return null;
+    return selectPostMedia(parts);
+}
+
+function xMediaParts(details, maxBytes) {
     const parts = [];
     for (const media of details) {
         if (media?.type === 'photo') {
@@ -325,7 +352,10 @@ function selectXMedia(details, maxBytes) {
             parts.push({ image: image?.href });
             continue;
         }
-        if (media?.type !== 'video' && media?.type !== 'animated_gif') return { kind: 'incomplete' };
+        if (media?.type !== 'video' && media?.type !== 'animated_gif') {
+            parts.push({});
+            continue;
+        }
         const duration = Number(media.video_info?.duration_millis) / 1000;
         const variants = Array.isArray(media.video_info?.variants) ? media.video_info.variants : [];
         const mp4 = variants.filter(variant => variant?.content_type === 'video/mp4').map(variant => ({
@@ -333,10 +363,9 @@ function selectXMedia(details, maxBytes) {
             bitrate: Number(variant.bitrate) || 0,
         })).filter(variant => variant.url);
         const video = selectRendition(mp4, maxBytes, duration);
-        if (!video) return details.length === 1 ? null : { kind: 'incomplete' };
         parts.push({ video: true, url: video, ...(duration > 0 && { duration }) });
     }
-    return selectPostMedia(parts);
+    return parts;
 }
 
 async function readRedditVideo(id, maxBytes, signal = AbortSignal.timeout(8000)) {
@@ -385,13 +414,17 @@ async function readRedditMedia(original, maxBytes) {
     const post = $(`#t3_${postId}-embed-wrapper #embed-container`).first();
     if (post.length === 0) return { kind: 'unavailable' };
     const parts = [];
-    const selector = `shreddit-player[post-id="t3_${postId}"], shreddit-aspect-ratio img[src]`;
+    const selector = `shreddit-player[post-id="t3_${postId}"], shreddit-aspect-ratio img[src], shreddit-aspect-ratio img[data-src]`;
     const signal = AbortSignal.timeout(10_000);
     for (const element of post.find(selector).toArray()) {
         const node = $(element);
+        const owner = node.closest('shreddit-post');
+        const ownerId = owner.attr('post-id') || owner.attr('id');
+        if (ownerId && ownerId !== 't3_' + postId) continue;
         if (node.is('img')) {
             if (node.closest('shreddit-player').length > 0) continue;
-            const image = safeURL(node.attr('src'), target => redditPhotoHosts.includes(target.hostname));
+            const image = ['data-src', 'src'].map(key => safeURL(node.attr(key),
+                target => redditPhotoHosts.includes(target.hostname))).find(Boolean);
             if (image) parts.push({ image: image.href });
             continue;
         }
@@ -442,8 +475,7 @@ async function readPrimaryMedia(link, maxBytes = 20 * MIB) {
         // Do not concatenate repeated renditions of the same Facebook story.
         const { parts: candidates, count } = facebookParts(item.attachments);
         expected = Math.max(expected, count);
-        if (!parts || candidates.length > parts.length
-            || (candidates.length === parts.length && !parts.every(isAvailable))) parts = candidates;
+        if (preferRecord(candidates, parts)) parts = candidates;
     }
     if (!parts) return { kind: 'unavailable' };
     return parts.length === expected ? selectPostMedia(parts) : { kind: 'incomplete' };

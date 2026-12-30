@@ -14,7 +14,9 @@ selects one post. For Instagram, Facebook, Threads, X and Reddit, the bot
 sends all photos and videos exposed by the main post in their original order.
 It also supports TikTok photo posts and videos, and individual YouTube videos
 and Shorts. An Instagram link with `?img_index=13` selects the whole post.
-Replies, quoted posts, playlists and alternate video renditions are excluded.
+For Threads text posts, the bot also reads media explicitly attached from
+another post. It does not follow ordinary quotes, replies or reposts.
+Playlists and alternate video renditions are excluded.
 When only the single-video extractor is available, the bot cannot verify
 the full attachment list. A login wall or partial public preview can prevent
 the bot from retrieving an album.

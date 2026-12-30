@@ -223,6 +223,13 @@ function threadsMediaId(code) {
     return id.toString();
 }
 
+function threadsAttachment(info) {
+    if (info?.linked_inline_media) return info.linked_inline_media;
+    // Threads can attach media from another post directly. Never traverse quoted_post or replies.
+    const share = info?.share_info;
+    if (!share?.quoted_attachment_post_unavailable) return share?.quoted_attachment_post;
+}
+
 function matchMetaPost($, code, maxBytes, threads) {
     const targetId = threads && threadsMediaId(code);
     let carousel;
@@ -233,8 +240,7 @@ function matchMetaPost($, code, maxBytes, threads) {
             return { kind: 'audienceRestricted' };
         }
         if (!code || (item.code !== code && item.shortcode !== code)) continue;
-        // A Threads text post can own inline media with a different shortcode. Never follow replies or quotes.
-        const media = threads && item.media_type === 19 ? item.text_post_app_info?.linked_inline_media : item;
+        const media = threads && item.media_type === 19 ? threadsAttachment(item.text_post_app_info) : item;
         if (media?.media_type === 8 || media?.carousel_media?.length) {
             // A post may appear in separate summary, preview and full records.
             // Pick one complete array, preserving positions even if two slides share a URL.

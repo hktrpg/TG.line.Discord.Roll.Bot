@@ -319,6 +319,9 @@ test('recognizes supported links, including Telegram text entities, and removes 
         extractor: 'facebook.*',
         redirect: true,
     });
+    expect(findSocialVideoLink(String.raw`.video https\://www\.threads.com/share/A1-bCd_Ef`)).toMatchObject({
+        url: 'https://www.threads.com/share/A1-bCd_Ef', extractor: 'threads',
+    });
     expect(findSocialVideoLink('Watch here', ['https://www.threads.com/share/abc?x=1'])).toMatchObject({
         url: 'https://www.threads.com/share/abc',
         extractor: 'threads',

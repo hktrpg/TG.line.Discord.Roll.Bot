@@ -124,6 +124,43 @@ test('resolves a Threads share to the inline video on the requested text post on
         .resolves.toEqual({ kind: 'video', url: video });
 });
 
+test('resolves the explicit quoted attachment of the shared Threads post, ignoring quotes and replies', async () => {
+    const attachment = { code: 'attached', ...clip(video) };
+    const share = { quoted_attachment_post: attachment, quoted_post: clip(other), reposted_post: clip(other) };
+    const fetcher = jest.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: '/@author/post/target?ref=share' } }))
+        .mockResolvedValueOnce(page({
+            post: { code: 'target', media_type: 19, text_post_app_info: { share_info: share } },
+            reply: { code: 'reply', media_type: 19, text_post_app_info: { share_info: { quoted_attachment_post: clip(other) } } },
+        }));
+    await expect(readPrimaryMedia({ url: 'https://www.threads.com/share/A1-bCd_Ef', extractor: 'threads' }))
+        .resolves.toEqual({ kind: 'video', url: video });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+test('keeps the slide order of a Threads attachment and prefers existing inline media when present', async () => {
+    const link = { url: 'https://www.threads.com/@author/post/target', extractor: 'threads' };
+    const share = { quoted_attachment_post: { media_type: 8, carousel_media: [image(photo), clip(video)] } };
+    const post = { code: 'target', media_type: 19 };
+    jest.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(page({ ...post, text_post_app_info: { share_info: share } }))
+        .mockResolvedValueOnce(page({ ...post, text_post_app_info: { linked_inline_media: clip(other), share_info: share } }));
+    await expect(readPrimaryMedia(link)).resolves.toEqual({
+        kind: 'album', items: [{ image: photo }, expect.objectContaining({ video: true, url: video })],
+    });
+    await expect(readPrimaryMedia(link)).resolves.toEqual({ kind: 'video', url: other });
+});
+
+test('rejects unavailable or off-site Threads attachments without following the quoted post', async () => {
+    const link = { url: 'https://www.threads.com/@author/post/target', extractor: 'threads' };
+    const post = share => page({ code: 'target', media_type: 19, text_post_app_info: { share_info: share } });
+    jest.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(post({ quoted_attachment_post_unavailable: true, quoted_attachment_post: clip(video) }))
+        .mockResolvedValueOnce(post({ quoted_attachment_post: clip('https://unrelated.example/clip.mp4'), quoted_post: clip(other) }));
+    await expect(readPrimaryMedia(link)).resolves.toEqual({ kind: 'unavailable' });
+    await expect(readPrimaryMedia(link)).resolves.toEqual({ kind: 'video', url: undefined });
+});
+
 test('does not use quotes or replies as an inline video for a Threads text post', async () => {
     jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(page({
         code: 'target', media_type: 19,

@@ -1,0 +1,18 @@
+{
+  "name": "hktrpg-voice-phase-0a",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Isolated Discord receive experiment, never loaded by the production bot",
+  "engines": {
+    "node": ">=24.22.1"
+  },
+  "dependencies": {
+    "@discordjs/voice": "0.19.2",
+    "@snazzah/davey": "0.1.12",
+    "discord.js": "14.27.0",
+    "opusscript": "0.0.8"
+  },
+  "optionalDependencies": {
+    "@discordjs/opus": "0.11.0"
+  }
+}

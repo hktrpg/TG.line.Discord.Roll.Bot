@@ -3,7 +3,7 @@
 const { mkdtemp, readFile, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { readPrimaryMedia, downloadPostImages } = require('../modules/chat/social-post-media');
+const { readPrimaryMedia, readXExtractorMedia, downloadPostImages } = require('../modules/chat/social-post-media');
 
 const photo = 'https://scontent.cdninstagram.com/target.jpg';
 const other = 'https://scontent.cdninstagram.com/reply.mp4';
@@ -401,6 +401,46 @@ test.each([
 ])('lets the video extractor take over when the X preview returns %s', async (_description, preview) => {
     jest.spyOn(globalThis, 'fetch').mockImplementation(async () => preview());
     await expect(readPrimaryMedia({ url: 'https://x.com/user/status/123', extractor: 'twitter.*' })).resolves.toBeNull();
+});
+
+const xStatus = 'https://x.com/user/status/123';
+const xImage = { type: 'photo', media_url_https: 'https://pbs.twimg.com/media/target.png' };
+function extractorPage(media, overrides = {}) {
+    const result = {
+        __typename: 'Tweet', rest_id: '123',
+        legacy: { id_str: '123', extended_entities: { media } },
+        ...overrides,
+    };
+    return Buffer.from(JSON.stringify({ data: { tweetResult: { result } } })).toString('base64');
+}
+
+test('X fallback reads only the requested tweet and preserves mixed media order and size limits', () => {
+    const clip = 'https://video.twimg.com/clip/small.mp4';
+    const output = [
+        '[twitter] Downloading page', 'eyInvalidBase64', extractorPage([xImage], { rest_id: '124' }),
+        extractorPage([{ type: 'video', video_info: { duration_millis: 20_000, variants: [
+            { content_type: 'video/mp4', url: 'https://video.twimg.com/clip/big.mp4', bitrate: 5_000_000 },
+            { content_type: 'video/mp4', url: clip, bitrate: 500_000 },
+        ] } }, xImage]),
+    ].join('\r\n');
+    expect(readXExtractorMedia(xStatus, output, 2 * 1024 * 1024)).toEqual({
+        kind: 'album', items: [{ video: true, url: clip, duration: 20 }, { image: xImage.media_url_https }],
+    });
+});
+
+test.each([
+    extractorPage([xImage], { rest_id: '124' }),
+    extractorPage([xImage], { legacy: { id_str: '124', extended_entities: { media: [xImage] } } }),
+    extractorPage([xImage], { __typename: 'TweetUnavailable' }),
+    extractorPage([], { quoted_status_result: { result: { legacy: { extended_entities: { media: [xImage] } } } } }),
+    extractorPage([xImage]) + '\n' + 'x'.repeat(2 * 1024 * 1024),
+])('ignores foreign, unavailable, quoted or oversized X responses %#', output => {
+    expect(readXExtractorMedia(xStatus, output, 1024)).toBeNull();
+});
+
+test('rejects a partial X fallback album if one photo is outside the allowed host', () => {
+    const output = extractorPage([xImage, { type: 'photo', media_url_https: 'https://example.org/media/other.jpg' }]);
+    expect(readXExtractorMedia(xStatus, output, 1024)).toEqual({ kind: 'incomplete' });
 });
 
 test('an X preview redirect to an unapproved host is still rejected', async () => {

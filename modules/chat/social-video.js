@@ -9,7 +9,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { isEnvEnabled } = require('../../utils/env-flag');
 const { acquireVideoLease, reserveVideoQuota } = require('./social-video-quota');
 const {
-    readPrimaryMedia, postVideoLength, downloadPostVideo, downloadPostImages,
+    readPrimaryMedia, readXExtractorMedia, postVideoLength, downloadPostVideo, downloadPostImages,
     facebookPostRoute, facebookGroupPostRoute,
     xPostRoute, redditPostRoute, redditVideoRoute, redditPhotoRoute,
 } = require('./social-post-media');
@@ -228,6 +228,27 @@ function subprocessEnv(directory) {
         ...Object.fromEntries(Object.entries(process.env).filter(([name]) => names.has(name.toUpperCase()))),
         TMP: directory, TEMP: directory, TMPDIR: directory,
     };
+}
+
+async function recoverXMedia(post, directory, maxBytes) {
+    const { ytDlp } = getVideoExecutables();
+    let output;
+    try {
+        const result = await runFile(ytDlp, [
+            '--ignore-config', '--no-cache-dir', '--no-plugin-dirs', '--use-extractors', 'twitter.*',
+            '--simulate', '--dump-pages', '--flat-playlist', '--no-playlist', '--no-progress',
+            '--socket-timeout', '6', '--retries', '0', '--extractor-retries', '0', '--', post.url,
+        ], {
+            env: subprocessEnv(directory), cwd: directory, windowsHide: true,
+            maxBuffer: 2 * MIB, timeout: 12_000, killSignal: 'SIGKILL',
+        });
+        output = result.stdout;
+    } catch (error) {
+        // A photo-only tweet exits with code 1. Never persist or log page dumps.
+        if (error.code !== 1 || error.killed) return null;
+        output = error.stdout;
+    }
+    return readXExtractorMedia(post.url, output, maxBytes);
 }
 
 async function probeVideo(file, ffprobe, options) {
@@ -798,11 +819,14 @@ async function handleSocialVideo({
         }
         stage = 'page';
         post = await resolveShareLink(link);
-        const primary = await readPrimaryMedia(post, config.maxBytes).catch(error => {
+        let primary = await readPrimaryMedia(post, config.maxBytes).catch(error => {
             // Video routes on Instagram retain the existing downloader for provider layout changes.
             if (post.extractor === 'instagram.*' && /\/reel\//.test(new URL(post.url).pathname)) return null;
             throw error;
         });
+        if (!primary && post.extractor === 'twitter.*') {
+            primary = await recoverXMedia(post, directory, config.maxBytes);
+        }
         if (primary?.kind === 'unavailable' && post.extractor === 'facebook.*'
             && facebookGroupPostRoute.test(new URL(post.url).pathname)) {
             throw new VideoRequestError('已找到 Facebook 群組貼文，但 Facebook 未向未登入的訪客提供影片或圖片。請貼可公開播放的原始影片或貼文連結。');

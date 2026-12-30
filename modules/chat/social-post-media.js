@@ -294,9 +294,32 @@ async function readXMedia(original, maxBytes) {
         throw error;
     }
     if (post?.id_str !== id || !Array.isArray(post.mediaDetails)) return null;
+    return selectXMedia(post.mediaDetails, maxBytes);
+}
 
+function readXExtractorMedia(url, stdout, maxBytes) {
+    const id = xPostRoute.exec(new URL(url).pathname)?.[1];
+    if (!id || typeof stdout !== 'string' || stdout.length > 2 * MIB) return null;
+    // yt-dlp can report "no video" after receiving the complete public photo list.
+    // Only inspect the requested tweet, never quoted posts, replies or unrelated pages.
+    for (const line of stdout.split(/\r?\n/)) {
+        if (line.length > Math.ceil(MIB / 3) * 4 || !/^[\dA-Za-z+/]+={0,2}$/.test(line)) continue;
+        let result;
+        try {
+            result = JSON.parse(Buffer.from(line, 'base64').toString('utf8'))?.data?.tweetResult?.result;
+        } catch {
+            continue;
+        }
+        if (result?.__typename !== 'Tweet' || result.rest_id !== id || result.legacy?.id_str !== id) continue;
+        const media = result.legacy.extended_entities?.media;
+        if (Array.isArray(media) && media.length > 0) return selectXMedia(media, maxBytes);
+    }
+    return null;
+}
+
+function selectXMedia(details, maxBytes) {
     const parts = [];
-    for (const media of post.mediaDetails) {
+    for (const media of details) {
         if (media?.type === 'photo') {
             const image = safeURL(media.media_url_https, target => target.hostname === 'pbs.twimg.com' && target.pathname.startsWith('/media/'));
             parts.push({ image: image?.href });
@@ -310,7 +333,7 @@ async function readXMedia(original, maxBytes) {
             bitrate: Number(variant.bitrate) || 0,
         })).filter(variant => variant.url);
         const video = selectRendition(mp4, maxBytes, duration);
-        if (!video) return post.mediaDetails.length === 1 ? null : { kind: 'incomplete' };
+        if (!video) return details.length === 1 ? null : { kind: 'incomplete' };
         parts.push({ video: true, url: video, ...(duration > 0 && { duration }) });
     }
     return selectPostMedia(parts);
@@ -485,6 +508,6 @@ async function downloadPostImages(urls, directory, parent, offset = 0) {
 }
 
 module.exports = {
-    readPrimaryMedia, postVideoLength, downloadPostVideo, downloadPostImages,
+    readPrimaryMedia, readXExtractorMedia, postVideoLength, downloadPostVideo, downloadPostImages,
     facebookPostRoute, facebookGroupPostRoute, xPostRoute, redditPostRoute, redditVideoRoute, redditPhotoRoute,
 };

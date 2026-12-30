@@ -81,6 +81,7 @@ beforeEach(() => {
         }
         const output = args.at(-1);
         if (command === 'yt-dlp') {
+            if (args.includes('--dump-pages')) return callback(null, { stdout: '' });
             if (args.includes('--skip-download')) {
                 const file = args[args.indexOf('--output') + 1].replace('%(ext)s', 'info.json');
                 void writeFile(file, JSON.stringify({ formats: sourceFormats })).then(() => callback(null, { stdout: '' }), callback);
@@ -281,6 +282,38 @@ test('reports confirmed progress on a later download failure and never sends the
     expect(request.deleteCommand).not.toHaveBeenCalled();
     expect(refund).not.toHaveBeenCalled();
     expect(execFile.mock.calls.some(([, args]) => args.at(-1) === 'https://www.facebook.com/watch/?v=111')).toBe(false);
+});
+
+test.each([['Telegram', -100_123], ['Discord', '456']])('%s recovers both X photos after embed 403 and no video', async (platform, groupId) => {
+    const id = '2137799494121259272';
+    const url = 'https://x.com/markopwk550/status/' + id;
+    const photos = ['first', 'second'].map(name => 'https://pbs.twimg.com/media/' + name + '.jpg');
+    const result = {
+        __typename: 'Tweet', rest_id: id,
+        legacy: { id_str: id, extended_entities: { media: photos.map(media_url_https => ({ type: 'photo', media_url_https })) } },
+    };
+    const page = Buffer.from(JSON.stringify({ data: { tweetResult: { result } } })).toString('base64');
+    const actual = jest.requireActual('../modules/chat/social-post-media');
+    readPrimaryMedia.mockImplementationOnce(actual.readPrimaryMedia);
+    downloadPostImages.mockImplementationOnce(actual.downloadPostImages);
+    const fetcher = jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(null, { status: 403 }))
+        .mockImplementation(async () => new Response(Uint8Array.from([0xFF, 0xD8, 0xFF, 1])));
+    execFile.mockImplementationOnce((_command, _args, _options, callback) => {
+        callback(Object.assign(new Error('No video could be found in this tweet'), { code: 1, stdout: page + '\n' }));
+    });
+    const request = telegram({ platform, groupId, text: '.video ' + url + '?AN=sample&s=46', deleteCommand: jest.fn() });
+    await handleSocialVideo(request);
+    expect(request.sendMedia).toHaveBeenCalledTimes(1);
+    expect(request.sendMedia.mock.calls[0][0].attachments.map(a => a.name)).toEqual(['social-photo-1.jpg', 'social-photo-2.jpg']);
+    expect(fetcher.mock.calls.slice(1).map(([link]) => link)).toEqual(photos);
+    expect(execFile).toHaveBeenCalledTimes(1);
+    expect(execFile.mock.calls[0][1]).toEqual(expect.arrayContaining(['--simulate', '--dump-pages', '--ignore-config', '--no-cache-dir', url]));
+    expect(execFile.mock.calls[0][1].at(-1)).toBe(url);
+    expect(request.sendText).not.toHaveBeenCalled();
+    expect(request.deleteCommand).toHaveBeenCalledTimes(1);
+    expect(reserveVideoQuota).toHaveBeenCalledTimes(1);
+    expect(refund).not.toHaveBeenCalled();
+    await expect(stat(downloadPostImages.mock.calls[0][1])).rejects.toHaveProperty('code', 'ENOENT');
 });
 
 test('warns when X exposes only a single fallback video without an attachment list', async () => {

@@ -25,7 +25,7 @@ const DEFAULT_PRESERVE_KEYS = [
 function stripOpenAiSecrets() {
 	if (process.env.ROLL_WORKER_TEST_NO_OPENAI !== 'true') return;
 	for (const key of Object.keys(process.env)) {
-		if (/^OPENAI_SECRET_\d+$/.test(key)) {
+		if (/^OPENAI_SECRET_\d+$/i.test(key)) {
 			delete process.env[key];
 		}
 	}

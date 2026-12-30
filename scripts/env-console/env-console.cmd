@@ -1,4 +1,4 @@
 @echo off
 setlocal
-node "%~dp0scripts\env-console" %*
+node "%~dp0index.js" %*
 exit /b %errorlevel%

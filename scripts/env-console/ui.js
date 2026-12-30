@@ -1,6 +1,6 @@
 'use strict';
 
-const { Problem, PAUSED, OFF } = require('./document');
+const { Problem, PAUSED, OFF } = require('../../utils/env/document');
 const { groups, openai, speech, other, groupFor, keysOf, credential, state, on, keyStatus, audit, plan } = require('./model');
 
 const safe = text => String(text).replaceAll(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '?');
@@ -236,7 +236,7 @@ function createUI(session, template, options = {}) {
                     '獨立原型須另載入此檔，開發試錄模式會關閉 AI。', '93');
                 line('開啟轉錄或摘要可能產生費用。開啟值採用 ' + (options.legacy ? 'YES' : 'TRUE') + '。');
             } else line(group.hint);
-            if (group === openai) line('密鑰交由已設定的 API 端點使用。啟用前請核對端點。', '93');
+            if (group === openai) line('按 A 核對密鑰端點。第 10 把屬 01–10，第 11 把屬 11–20。', '93');
         }
         if (page === 'audit') line('只檢查名稱及結構。沒有顯示任何值。');
         if (isForm(page)) {

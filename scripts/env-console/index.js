@@ -4,8 +4,8 @@ const path = require('node:path');
 const os = require('node:os');
 const fs = require('node:fs');
 const { parseArgs } = require('node:util');
-const { Problem, parse, requireSafe } = require('./document');
-const { openFile } = require('./storage');
+const { Problem, parse, requireSafe } = require('../../utils/env/document');
+const { openFile } = require('../../utils/env/storage');
 const { audit, catalog } = require('./model');
 const { createUI } = require('./ui');
 

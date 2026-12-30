@@ -5,11 +5,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { spawnSync } = require('node:child_process');
-const { parseEnv } = require('node:util');
-const { parse, patch, OFF, PAUSED, Problem } = require('./document');
+const { spawnSync, execFile } = require('node:child_process');
+const { parseEnv, promisify } = require('node:util');
+const { ensureDefaults } = require('../../utils/env/defaults');
+const { openAiKeys, describeRoutes } = require('../../utils/env/openai');
+const { parse, patch, OFF, PAUSED, Problem } = require('../../utils/env/document');
+const { openFile } = require('../../utils/env/storage');
 const { plan, state, speech, openai, groups, audit, catalog, keyStatus } = require('./model');
-const { openFile } = require('./storage');
 const { createUI } = require('./ui');
 const { keyboard, demo } = require('./index');
 
@@ -279,4 +281,166 @@ test('adding an OpenAI slot on a live profile requires explicitly enabling the n
     assert.equal(parseEnv(saved[0]).OPENAI_SECRET_2, undefined);
     press('/', 'OPENAI_SECRET_2', '\r', '\r', '\r', save);
     assert.equal(parseEnv(saved[1]).OPENAI_SECRET_2, sample);
+});
+
+test('all 99 slots follow the named ten-key ranges, regardless of holes or paused keys', () => {
+    const ranges = ['01_10', '11_20', '21_30', '31_40', '41_50', '51_60', '61_70', '71_80', '81_90', '91_100'];
+    const env = { OPENAI_SECRET_100: 'outside', OPENAI_SECRET_0: 'outside', OPENAI_BASEPATH: 'fallback' };
+    for (const group of ranges) env['OPENAI_BASEPATH_' + group] = 'https://example.invalid/' + group;
+    for (let n = 1; n <= 99; n++) env['OPENAI_SECRET_' + n] = 'synthetic-' + n;
+    const routes = openAiKeys(env);
+    assert.equal(routes.length, 99);
+    for (const { slot, baseURL, apiKey } of routes) {
+        assert.equal(apiKey, 'synthetic-' + slot);
+        assert.equal(baseURL, 'https://example.invalid/' + ranges[Math.ceil(slot / 10) - 1]);
+    }
+    for (let n = 1; n <= 99; n++) {
+        if (![10, 11, 20, 21, 90, 91, 99].includes(n)) delete env['OPENAI_SECRET_' + n];
+    }
+    env[PAUSED + 'OPENAI_SECRET_9'] = 'paused';
+    assert.deepEqual(openAiKeys(env), routes.filter(row => env['OPENAI_SECRET_' + row.slot]));
+    assert.deepEqual(openAiKeys({ ...env, ROLL_WORKER_TEST_NO_OPENAI: 'true' }), []);
+});
+
+test('endpoint fallback, safe logs and read-only audit report the original slot only', () => {
+    const env = { OPENAI_SECRET_10: 'private-fake-1234', OPENAI_BASEPATH_11_20: 'wrong', OPENAI_BASEPATH: 'global' };
+    assert.equal(openAiKeys(env)[0].baseURL, 'global');
+    delete env.OPENAI_BASEPATH;
+    assert.equal(openAiKeys(env)[0].baseURL, 'https://api.openai.com/v1');
+    env.OPENAI_BASEPATH_01_10 = 'https://private.invalid/hidden';
+    const label = describeRoutes(openAiKeys(env));
+    assert.equal(label, '#10→OPENAI_BASEPATH_01_10');
+    const doc = parse(Object.entries(env).map(([k, v]) => k + '=' + v).join('\n'));
+    const report = audit(doc, new Set()).join('\n');
+    assert.match(report, /#10 → OPENAI_BASEPATH_01_10/);
+    assert.doesNotMatch(report, /private|1234|hidden/);
+});
+
+test('bootstrap appends only missing keys, preserving every original byte and external credentials', t => {
+    const file = fixture(t);
+    const source = '\uFEFF# header\r\nexport SALT = "abc" # keep\r\nA=x\r\nA=y\r\n' +
+        'MULTI="foo\r\nJWT_SECRET=fake\r\nbar"\r\n' + OFF + secret + '=paused\r\nOPENAI_SECRET_7=private';
+    fs.writeFileSync(file, source);
+    const env = { API_SECRET: 'supplied-in-memory' };
+    const fail = () => assert.fail('unexpected rotation');
+    const specs = { SALT: fail, API_SECRET: fail, JWT_SECRET: () => 'first', SESSION_SECRET: () => 'second' };
+    assert.deepEqual(ensureDefaults(file, specs, env), ['JWT_SECRET', 'SESSION_SECRET']);
+    const saved = fs.readFileSync(file, 'utf8');
+    assert.equal(saved, source + '\r\nJWT_SECRET=first\r\nSESSION_SECRET=second\r\n');
+    assert.deepEqual(env, { SALT: 'abc', API_SECRET: 'supplied-in-memory', JWT_SECRET: 'first', SESSION_SECRET: 'second' });
+    const previous = fs.statSync(file);
+    assert.deepEqual(ensureDefaults(file, specs, { API_SECRET: 'external' }), []);
+    assert.equal(fs.statSync(file).ino, previous.ino);
+    assert.equal(fs.readFileSync(file, 'utf8'), saved);
+    assert.deepEqual(ensureDefaults(path.join(file, 'unreachable'), { SALT: fail }, { SALT: 'external' }), []);
+});
+
+test('blank, duplicate, disabled and invalid settings cannot cause partial initialization', t => {
+    const file = fixture(t);
+    for (const text of ['SALT=', 'SALT=""', 'SALT= # explicitly empty', 'SALT=a\nSALT=b', 'salt=x',
+        OFF + 'SALT=x', PAUSED + 'SALT=y', 'A="invalid']) {
+        fs.writeFileSync(file, text);
+        const env = {};
+        assert.throws(() => ensureDefaults(file, { JWT_SECRET: () => 'x', SALT: () => 'new' }, env), Problem);
+        assert.deepEqual(env, {});
+        assert.equal(fs.readFileSync(file, 'utf8'), text);
+    }
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), ['.env']);
+});
+
+test('editor stale snapshot cannot undo worker changes, nor can startup overwrite editor changes', t => {
+    const file = fixture(t);
+    const old = openFile(file);
+    const updated = input(old.doc, secret, sample);
+    const another = openFile(file);
+    old.save(updated);
+    const seen = another.initialize(current => {
+        assert.equal(current.source, updated.source);
+        return current;
+    });
+    assert.equal(seen.source, updated.source);
+    ensureDefaults(file, { ROLL_WORKER_TOKEN: () => 'shared' }, {});
+    assert.throws(() => old.save(toggle(updated, discord, true)), Problem);
+    const source = fs.readFileSync(file, 'utf8');
+    assert.equal(parseEnv(source)[OFF + secret], sample);
+    assert.equal(parseEnv(source).ROLL_WORKER_TOKEN, 'shared');
+});
+
+test('simultaneous gateway and worker processes agree on one persisted credential', async t => {
+    const file = fixture(t);
+    const script = [
+        "const {ensureDefaults}=require('./utils/env/defaults');",
+        "const {ensureRollWorkerToken}=require('./modules/roll-worker/ensure-token');",
+        "const options={envPath:process.argv[1],logger:{info(){}}};",
+        "const init=()=>ensureDefaults(options.envPath,{SALT:()=>String(process.pid)},{});",
+        "if(process.argv[2]==='first')init();",
+        "const token=ensureRollWorkerToken(options); init();",
+        "process.stdout.write(require('node:crypto').createHash('sha256').update(token).digest('hex'));"
+    ].join('\n');
+    const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP };
+    const run = order => promisify(execFile)(process.execPath, ['-e', script, file, order],
+        { env, cwd: path.resolve(__dirname, '../..'), timeout: 20_000, windowsHide: true });
+    const results = await Promise.allSettled(['first', 'worker', 'worker', 'first'].map(run));
+    for (const item of results) if (item.status === 'rejected') throw item.reason;
+    assert.equal(new Set(results.map(item => item.value.stdout)).size, 1);
+    const doc = openFile(file).doc;
+    assert.equal(doc.rows.length, 2);
+    assert.match(doc.lookup('ROLL_WORKER_TOKEN').row.value, /^[a-f0-9]{64}$/);
+    assert.equal(doc.lookup('SALT').active, true);
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), ['.env']);
+});
+
+test('ambiguous endpoints block new activation but never prevent disabling', () => {
+    const active = parse('OPENAI_SECRET_10=fake\nOPENAI_SWITCH=TRUE\nOPENAI_BASEPATH_01_10=a\nOPENAI_BASEPATH_01_10=b');
+    const disabled = toggle(active, openai, false);
+    assert.match(audit(disabled, new Set()).join('\n'), /端點名稱衝突/);
+    assert.throws(() => toggle(disabled, openai, true), Problem);
+    const paused = plan(active, { kind: 'toggle', key: 'OPENAI_SECRET_10' }).doc;
+    assert.throws(() => plan(paused, { kind: 'toggle', key: 'OPENAI_SECRET_10' }), Problem);
+    const external = parse(OFF + 'OPENAI_SECRET_10=fake\nopenai_basepath_01_10=a');
+    assert.throws(() => toggle(external, openai, true), Problem);
+    const fallback = parse(OFF + 'OPENAI_SECRET_10=fake\nOPENAI_BASEPATH=x\nOPENAI_BASEPATH=y');
+    assert.throws(() => toggle(fallback, openai, true), Problem);
+    const specific = parse(fallback.source + '\nOPENAI_BASEPATH_01_10=ok');
+    assert.equal(toggle(specific, openai, true).lookup('OPENAI_SECRET_10').active, true);
+    assert.match(audit(specific, new Set()).join('\n'), /舊版端點不同/);
+});
+
+test('startup retries a transient double link but rejects a real hard link', t => {
+    const file = fixture(t);
+    fs.writeFileSync(file, 'SALT=kept');
+    const stat = fs.lstatSync;
+    let hits = 0;
+    const mock = t.mock.method(fs, 'lstatSync', (target, options) => {
+        const value = stat(target, options);
+        if (target === file && hits++ === 0) value.nlink = 2;
+        return value;
+    });
+    const env = {};
+    ensureDefaults(file, { SALT: () => 'unused' }, env);
+    assert.equal(env.SALT, 'kept');
+    assert.ok(hits >= 2);
+    mock.mock.restore();
+    fs.linkSync(file, file + '.linked');
+    assert.throws(() => ensureDefaults(file, { JWT_SECRET: () => 'new' }, {}), Problem);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'SALT=kept');
+});
+
+test('Unix service can read shared configuration without being allowed to replace it', {
+    skip: !process.getuid
+}, t => {
+    const file = fixture(t);
+    fs.writeFileSync(file, 'SALT=shared');
+    const uid = process.getuid();
+    const mock = t.mock.method(process, 'getuid', () => uid + 1);
+    const env = {};
+    try {
+        ensureDefaults(file, { SALT: () => 'unused' }, env);
+        assert.equal(env.SALT, 'shared');
+        assert.throws(() => ensureDefaults(file, { API_SECRET: () => 'unused' }, {}), Problem);
+        assert.throws(() => openFile(file), Problem);
+    } finally {
+        mock.mock.restore();
+    }
+    assert.equal(fs.readFileSync(file, 'utf8'), 'SALT=shared');
 });

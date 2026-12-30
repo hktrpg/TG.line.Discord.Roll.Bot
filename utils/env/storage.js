@@ -17,16 +17,16 @@ function inRepo(file) {
 }
 
 const unsafe = '只可編輯一般私人 .env 檔，拒絕連結、共用檔或範本。';
-function inspect(file) {
+function inspect(file, readOnly) {
     const stat = fs.lstatSync(file, { throwIfNoEntry: false });
     if (!stat) return null;
     requireSafe(stat.isFile() && stat.nlink === 1 && stat.size <= 1024 * 1024 &&
-        (!process.getuid || stat.uid === process.getuid()), unsafe);
+        (readOnly || !process.getuid || stat.uid === process.getuid()), unsafe);
     return stat;
 }
 
-function read(file) {
-    const stat = inspect(file);
+function read(file, readOnly = false) {
+    const stat = inspect(file, readOnly);
     if (!stat) return { doc: parse(''), stat: null };
     const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
     try {
@@ -64,13 +64,45 @@ function windows(file, temp, checkTarget) {
             env: { SystemRoot, TEMP, TMP, ENV_STAGE: temp, ENV_TARGET: file, ENV_EXPECTED: expected || '' } });
 }
 
-function openFile(target) {
+// Startup is synchronous and may race other gateways. The interactive editor
+// reports contention immediately. Never take over another writer's lock.
+function acquire(lock, startup) {
+    const deadline = performance.now() + 5000;
+    for (;;) {
+        try {
+            return fs.openSync(lock, 'wx', 0o600);
+        } catch (error) {
+            if (!startup || error.code !== 'EEXIST' || performance.now() >= deadline) {
+                throw new Problem('未取得寫入鎖。請檢查其他編輯器及目錄權限。');
+            }
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 40);
+        }
+    }
+}
+
+// A concurrent no-clobber creation can temporarily have two hard links.
+// Recheck the entire snapshot rather than trusting either half of a replacement.
+function startupSnapshot(file) {
+    const deadline = performance.now() + 5000;
+    let retried = false;
+    for (;;) {
+        try {
+            return read(file, true);
+        } catch (error) {
+            if (performance.now() >= deadline || (retried && !fs.existsSync(file + '.hktrpg.lock'))) throw error;
+            retried = true;
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 40);
+        }
+    }
+}
+
+function openFile(target, { startup = false } = {}) {
     const base = path.basename(target);
     const dir = fs.realpathSync(path.dirname(target));
     const file = path.join(dir, base);
     const repo = inRepo(file);
     requireSafe(base === '.env' || (!repo && /^(?:[\w-]+\.env|\.env\.local)$/.test(base)), unsafe);
-    let snapshot = read(file);
+    let snapshot = startup ? startupSnapshot(file) : read(file);
     let invalid = false;
     function check() {
         const now = read(file);
@@ -78,23 +110,25 @@ function openFile(target) {
             now.stat?.mode === snapshot.stat?.mode && now.doc.source === snapshot.doc.source,
         '檔案已由其他程序修改，未有寫入。請重新開啟。');
     }
-    function save(doc) {
+    function commit(doc, initialize) {
         requireSafe(!invalid, '請重新開啟檔案，核對上次寫入結果。');
-        requireSafe(Buffer.byteLength(doc.source) <= 1024 * 1024, '檔案超過 1 MiB，未有寫入。');
         const lock = file + '.hktrpg.lock';
         const temp = path.join(dir, '.hktrpg-env-' + randomUUID() + '.tmp');
         let verified;
         let locked = false;
         let staged = false;
         try {
-            try {
-                const fd = fs.openSync(lock, 'wx', 0o600);
-                locked = true;
-                fs.closeSync(fd);
-            } catch {
-                throw new Problem('未取得寫入鎖。請檢查其他編輯器及目錄權限。');
+            const fdLock = acquire(lock, Boolean(initialize));
+            locked = true;
+            fs.closeSync(fdLock);
+            if (initialize) {
+                // Another process may already have created these keys while we waited.
+                snapshot = read(file, true);
+                doc = initialize(snapshot.doc);
+                if (doc === snapshot.doc) return doc;
             }
             check();
+            requireSafe(Buffer.byteLength(doc.source) <= 1024 * 1024, '檔案超過 1 MiB，未有寫入。');
             requireSafe(!snapshot.stat || (snapshot.stat.mode & 0o200), '這是唯讀檔案。');
             const fd = fs.openSync(temp, 'wx', 0o600);
             staged = true;
@@ -127,7 +161,11 @@ function openFile(target) {
         invalid = false;
         return snapshot.doc;
     }
-    return { file, repo, doc: snapshot.doc, exists: Boolean(snapshot.stat), save };
+    return {
+        file, repo, doc: snapshot.doc, exists: Boolean(snapshot.stat),
+        save: doc => commit(doc),
+        initialize: build => commit(undefined, build)
+    };
 }
 
 module.exports = { openFile };

@@ -1,7 +1,8 @@
 'use strict';
 
-const { OFF, PAUSED, requireSafe, patch } = require('./document');
+const { OFF, PAUSED, requireSafe, patch } = require('../../utils/env/document');
 
+const { endpointKey } = require('../../utils/env/openai');
 const aiKey = /^OPENAI_SECRET_[1-9]\d?$/;
 const voice = ['HKVOICE_CF_ACCOUNT', 'HKVOICE_CF_TOKEN'];
 const groups = [
@@ -81,6 +82,16 @@ function keyStatus(doc, key, legacy = false) {
     return '已填寫';
 }
 
+function routeFor(doc, slot) {
+    const group = endpointKey(slot);
+    const target = doc.lookup(group);
+    const fallback = doc.lookup('OPENAI_BASEPATH');
+    if (target.conflict || (!target.active && fallback.conflict)) return { conflict: true };
+    if (target.active) return { label: group, value: target.row.value };
+    if (fallback.active) return { label: 'OPENAI_BASEPATH', value: fallback.row.value };
+    return { label: 'OpenAI 預設端點', value: 'https://api.openai.com/v1' };
+}
+
 function audit(doc, template, legacy = false) {
     const names = new Set(doc.rows.map(r => r.key));
     const canonical = new Set([...known, ...template]);
@@ -108,6 +119,17 @@ function audit(doc, template, legacy = false) {
     if (on(doc, 'HKVOICE_SUMMARY', legacy) && !on(doc, 'HKVOICE_AI', legacy)) notes.push('摘要須先啟用語音轉錄才會生效。');
     if (doc.rows.some(r => /^(?:AI_MODEL_|OPENAI_SECRET_|OPENAI_BASEPATH_)/.test(r.key))) {
         notes.push('模型、額度與密鑰共 ' + doc.rows.filter(r => /^(?:AI_MODEL_|OPENAI_SECRET_|OPENAI_BASEPATH_)/.test(r.key)).length + ' 個欄位，數字額度不屬於密鑰。');
+    }
+    for (const row of doc.rows) {
+        if (!aiKey.test(row.key) || !row.value) continue;
+        const slot = Number(row.key.slice('OPENAI_SECRET_'.length));
+        const route = routeFor(doc, slot);
+        const suffix = row.prefix ? '（停用中）' : '';
+        const label = route.conflict ? '端點名稱衝突，請先核對' : route.label;
+        notes.push('OpenAI #' + slot + suffix + ' → ' + label);
+        if (slot % 10 === 0 && !route.conflict && route.value !== routeFor(doc, slot + 1).value) {
+            notes.push('#' + slot + ' 與舊版端點不同，請先核對供應商再啟動。');
+        }
     }
     return notes;
 }
@@ -170,7 +192,16 @@ function plan(doc, action, options = {}) {
                 (group === other || info.enabled ? '' : OFF) : PAUSED });
         }
     }
-    return { doc: patch(doc, changes, confirmation), changes };
+    const next = patch(doc, changes, confirmation);
+    if (group === openai) {
+        for (const row of next.rows) {
+            if (!aiKey.test(row.key) || !next.lookup(row.key).active) continue;
+            if (!action.enable && doc.lookup(row.key).active) continue;
+            const slot = Number(row.key.slice('OPENAI_SECRET_'.length));
+            requireSafe(!routeFor(next, slot).conflict, '端點名稱有衝突，請按 A 核對後再啟用。');
+        }
+    }
+    return { doc: next, changes };
 }
 
 function validate(key, value) {

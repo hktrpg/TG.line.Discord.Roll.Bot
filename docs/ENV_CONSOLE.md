@@ -8,12 +8,12 @@
 
 | 環境 | 試用 | 管理這份專案的 `.env` |
 | --- | --- | --- |
-| Linux | `sh ./env-console.sh --demo` | `sh ./env-console.sh` |
-| Windows CMD | `env-console.cmd --demo` | `env-console.cmd` |
-| PowerShell | `.\env-console.ps1 --demo` | `.\env-console.ps1` |
+| Linux | `sh ./scripts/env-console/env-console.sh --demo` | `sh ./scripts/env-console/env-console.sh` |
+| Windows CMD | `scripts\env-console\env-console.cmd --demo` | `scripts\env-console\env-console.cmd` |
+| PowerShell | `.\scripts\env-console\env-console.ps1 --demo` | `.\scripts\env-console\env-console.ps1` |
 | 通用 | `node scripts/env-console --demo` | `node scripts/env-console` |
 
-PowerShell 若限制執行腳本，直接用 Node.js 或 `.\env-console.cmd`。保留現有執行原則。Windows 寫檔需要內置 Windows PowerShell。設定 `NO_COLOR=1` 可關閉配色。
+PowerShell 若限制執行腳本，直接用 Node.js 或 `.\scripts\env-console\env-console.cmd`。保留現有執行原則。Windows 寫檔需要內置 Windows PowerShell。設定 `NO_COLOR=1` 可關閉配色。
 
 - `node scripts/env-console --audit` 唯讀檢查結構。沒有檔案時不會建立。
 - `node scripts/env-console --preview` 輸出示範選單，適用於非互動環境。
@@ -56,14 +56,32 @@ PowerShell 若限制執行腳本，直接用 Node.js 或 `.\env-console.cmd`。�
 - 異常中斷後，`*.hktrpg.lock` 或 `.hktrpg-env-*.tmp` 可能殘留。暫存檔可能含所有密鑰。請先核對沒有其他寫入程序及原檔完整性，切勿提交暫存檔。
 - 離線測試可用 `node --test scripts/env-console/checks.cjs`。所有寫入測試使用獨立的合成資料。
 
-## 現有結構檢視與後續建議
+## 升級前檢查 OpenAI 端點
 
-| 觀察 | 風險及建議 |
+**啟動 Bot 或 Worker 前先執行 `node scripts/env-console --audit`**，或在選單按 A。工具會列出密鑰編號及端點變數名稱，隱藏密鑰和實際網址。檢查範圍限於所選檔案，請另外核對容器或服務管理器注入的設定。
+
+| 密鑰編號 | 優先端點 |
 | --- | --- |
-| [OpenAI 開關和 Worker](../roll/openai.js#L3) 同時採用非空判斷及 Worker 特例 | 非空的 `FALSE` 仍會啟用。工具一起停用開關和可用密鑰。後續應為每個開關定義相同的解析函式及相容測試。 |
-| [密鑰編號與端點](../roll/openai.js#L631) 以 10 的倍數切換 | 第 10 把會選取標稱 11–20 的端點組。應先為邊界寫測試，核對既有供應商對應後才遷移。勿自行重排密鑰。 |
-| [OpenAI 診斷及監聽](../roll/openai.js#L644) | 現有日誌可能包含部分密鑰，監聽器又未必清除已移走的值。建議只記錄是否配置，明確處理停用和重新載入。 |
-| [安全初始化](../utils/security.js#L49) 和 [Worker Token](../modules/roll-worker/ensure-token.js#L70) 各自寫入 | 啟動可能自動產生新值或重排檔案。建議把產生密鑰移到明確初始化流程，所有寫入者共用保留原文的寫入機制。 |
-| 範本混合密鑰、模型、價格、額度和執行參數 | 建議先建立欄位清單，標記型別、負責模組、別名及預設值。之後分離非機密模型參數，保留原環境變數覆蓋能力，逐項比對再遷移。 |
+| 1–10 | `OPENAI_BASEPATH_01_10` |
+| 11–20 | `OPENAI_BASEPATH_11_20` |
+| 21–30 | `OPENAI_BASEPATH_21_30` |
+| 依此類推，91–99 | `OPENAI_BASEPATH_91_100` |
 
-本次只新增設定工具與離線驗證。上述 Bot 載入邏輯及自動寫入者維持原狀。
+舊版把 10、20 至 90 號密鑰提早分到下一組。修正後這些密鑰**可能送往另一個供應商**。分組端點未設定時會依次採用 `OPENAI_BASEPATH` 和 OpenAI 預設端點。請先核對這些編號，未能確認時先單獨停用。工具不重排任何密鑰。停用或缺少某一把也不會改變其他編號的分組。
+
+若啟用時端點名稱有衝突，設定工具會攔截該次操作。既有設定直接啟動 Bot 不會經過選單。檔案監聽無法保證移除舊程序內所有設定，修改前請停止相關程序，儲存後重新啟動。
+
+## 首次初始化及故障排查
+
+[安全模組](../utils/security.js)、[Worker](../modules/roll-worker/ensure-token.js) 和設定工具共用[檔案寫入機制](../utils/env/storage.js)。自動初始化只會在末尾補上缺少的 `SALT`、`JWT_SECRET`、`SESSION_SECRET`、`ENCRYPTION_KEY`、`API_SECRET` 和 `ROLL_WORKER_TOKEN`。各程序按需要初始化。已載入程序的非空密鑰不會被寫回檔案。
+
+- 初次安裝可沿用新版範本中的註解。既有短密鑰保留原值並提示檢查，請先評估舊資料、登入及驗證相容性，再安排輪換。
+- 必要欄位明確留空、停用、重複或大小寫有衝突時，若沒有已提供的程序密鑰，初始化會中止。請核對原始設定或安全備份，勿隨意另設密鑰。從未使用過的全新安裝若沿用舊範本，可在核實後將空白佔位行加上 `#`。
+- 共用同一份檔案的啟動程序會等候寫入鎖，取得後重新讀取。若等候約 5 秒仍未取得鎖，請檢查其他程序及目錄權限後重試。若未能確認 Worker Token 已保存，程序會停止初始化，避免各自使用不同的臨時值。
+- 獨立主機或唯讀容器請透過部署環境提供一致的安全密鑰和 Worker Token。檔案鎖只適用於共用同一檔案的程序。
+- 需要回滾時先停止程序並保留目前私人檔案。回到舊程式前再次核對十位邊界的端點，舊版可能重寫短密鑰及原檔格式。切勿用範本覆蓋已有的設定。
+
+## 後續建議
+
+- [OpenAI 開關](../roll/openai.js#L3) 仍會接受任何非空字串，Worker 另有啟用條件。請透過選單停用，避免直接填寫 `FALSE`。
+- 範本混合密鑰、模型、價格、額度和執行參數。後續可先建立欄位清單，標記型別、負責模組、別名及預設值，再分離非機密模型參數。

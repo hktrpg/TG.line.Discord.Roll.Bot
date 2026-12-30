@@ -61,30 +61,30 @@ describe('ensureRollWorkerToken', () => {
 		expect(fs.existsSync(envPath)).toBe(false);
 	});
 
-	it('does not log the token when .env write fails', () => {
+	it('does not publish an unverified temporary token on persistence failure', () => {
 		const badPath = path.join(tmpDir, 'missing-dir', '.env');
-		const warns = [];
-		const token = ensureRollWorkerToken({
-			envPath: badPath,
-			generate: true,
-			logger: {
-				info: () => {},
-				warn: (m) => warns.push(String(m)),
-				log: () => {},
-			},
-		});
-		expect(token).toMatch(/^[a-f0-9]{64}$/);
-		expect(warns.some((m) => m.includes(token))).toBe(false);
-		expect(warns.some((m) => /in memory only/.test(m))).toBe(true);
+		const info = jest.fn();
+		expect(() => ensureRollWorkerToken({ envPath: badPath, logger: { info } })).toThrow();
+		expect(info).not.toHaveBeenCalled();
+		expect(process.env.ROLL_WORKER_TOKEN).toBeUndefined();
 	});
 
-	it('upsert preserves other .env lines', () => {
-		fs.writeFileSync(envPath, '# keep\nMONGO=url\nROLL_WORKER_TOKEN=old\n', 'utf8');
-		upsertEnvToken('new-secret', envPath);
-		const content = fs.readFileSync(envPath, 'utf8');
-		expect(content).toContain('# keep');
-		expect(content).toContain('MONGO=url');
-		expect(parseTokenFromEnvContent(content)).toBe('new-secret');
-		expect(content).not.toContain('old');
+	it('never overwrites a saved token and supports quoted values and inline comments', () => {
+		const source = '# keep\r\nMONGO=url\r\nexport ROLL_WORKER_TOKEN="old#1" # note\r\n';
+		fs.writeFileSync(envPath, source, 'utf8');
+		expect(() => upsertEnvToken('new-secret', envPath)).toThrow(/拒絕覆寫/);
+		expect(parseTokenFromEnvContent(source)).toBe('old#1');
+		expect(ensureRollWorkerToken({ envPath })).toBe('old#1');
+		expect(fs.readFileSync(envPath, 'utf8')).toBe(source);
 	});
+
+	it.each(['ROLL_WORKER_TOKEN=', 'ROLL_WORKER_TOKEN=a\nROLL_WORKER_TOKEN=b',
+		'HKTRPG_OFF__ROLL_WORKER_TOKEN=stored', 'roll_worker_token=wrong-case'])(
+		'preserves conflicting settings without generating a token (%#)', (source) => {
+			fs.writeFileSync(envPath, source, 'utf8');
+			expect(() => ensureRollWorkerToken({ envPath })).toThrow();
+			expect(process.env.ROLL_WORKER_TOKEN).toBeUndefined();
+			expect(fs.readFileSync(envPath, 'utf8')).toBe(source);
+		}
+	);
 });

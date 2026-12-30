@@ -160,6 +160,7 @@ function loadPdfToPngSafely() {
 }
 const mammoth = require('mammoth');
 const Tesseract = require('tesseract.js');
+const { openAiKeys, describeRoutes } = require('../utils/env/openai');
 const { getPool } = require('../modules/db/pool');
 const imagePool = getPool('image');
 const { loadDotenvPreserving, stripOpenAiSecrets } = require('../modules/roll-worker/dotenv-preserve');
@@ -627,58 +628,15 @@ class OpenAI {
 
     addApiKey() {
         if (globalThis.window !== undefined) return;
-        this.apiKeys = [];
-        let base = 0;
-        for (let index = 1; index < 100; index++) {
-            if (index % 10 === 0) base++;
-            if (!process.env[`OPENAI_SECRET_${index}`]) continue;
-            this.apiKeys.push({
-                apiKey: process.env[`OPENAI_SECRET_${index}`],
-                baseURL: process.env[`OPENAI_BASEPATH_${base}1_${base + 1}0`]
-                    || process.env.OPENAI_BASEPATH
-                    || 'https://api.openai.com/v1'
-            });
-        }
+        this.apiKeys = openAiKeys(process.env);
     }
 
-    // Safe startup dump for comparing prod/test (never logs full secrets)
     logAiStartupConfig(reason = 'startup') {
         if (process.env.ROLL_WORKER_TEST_NO_OPENAI === 'true') return;
         if (reason === 'startup' && aiConfigLoggedOnce) return;
         if (reason === 'startup') aiConfigLoggedOnce = true;
-
         const role = process.env.ROLL_WORKER_MODE === 'true' ? 'roll-worker' : 'gateway';
-        const keySummaries = (this.apiKeys || []).map((entry, index) => {
-            const secret = String(entry?.apiKey || '');
-            const tip = secret.length >= 8
-                ? `${secret.slice(0, 4)}…${secret.slice(-4)}`
-                : '(empty/short)';
-            let host = '';
-            try {
-                host = new URL(entry.baseURL).host;
-            } catch {
-                host = String(entry?.baseURL || '');
-            }
-            return `#${index + 1}:${tip}@${host}`;
-        });
-
-        const lowModels = (AI_CONFIG.MODELS.LOW?.models || []).map((model, index) => (
-            `${index + 1}:${model.name}`
-        ));
-
-        const keysPart = keySummaries.length > 0 ? keySummaries.join(', ') : 'none';
-        const modelsPart = lowModels.length > 0 ? lowModels.join(', ') : 'none';
-        const medium = AI_CONFIG.MODELS.MEDIUM?.name || 'none';
-        const high = AI_CONFIG.MODELS.HIGH?.name || 'none';
-        const sort = process.env.OPENROUTER_SORT || 'throughput(default)';
-        const ignore = process.env.OPENROUTER_IGNORE_PROVIDERS || 'none';
-        const fallbacks = process.env.OPENROUTER_MODEL_FALLBACKS || 'true(default)';
-
-        console.log(
-            `[AI_CONFIG] ${reason} | role=${role} | keys=${this.apiKeys.length} (${keysPart}) | ` +
-            `LOW=[${modelsPart}] | MEDIUM=${medium} | HIGH=${high} | ` +
-            `sort=${sort} | ignore=${ignore} | modelFallbacks=${fallbacks}`
-        );
+        console.log(`[AI_CONFIG] ${reason} | role=${role} | keys=${this.apiKeys.length} (${describeRoutes(this.apiKeys)})`);
     }
 
     watchEnvironment() {
@@ -706,7 +664,10 @@ class OpenAI {
                             this.retryManager.resetCounters();
                             this.addApiKey();
                             this.logAiStartupConfig('env-reload');
-                            if (this.apiKeys.length === 0) return;
+                            if (this.apiKeys.length === 0) {
+                                this.openai = undefined;
+                                return;
+                            }
                             this.openai = new OpenAIApi({
                                 apiKey: this.apiKeys[0]?.apiKey,
                                 baseURL: this.apiKeys[0]?.baseURL,

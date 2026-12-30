@@ -56,7 +56,7 @@ Secret rolls, system dice for many TRPG rulesets, custom dice, role management, 
 
 ### Self-hosting
 
-1. Copy `.env.copy` to `.env` and fill in bot tokens / MongoDB settings.
+1. For a new installation, copy `.env.copy` to `.env` and configure MongoDB. Keep existing files intact. Manage supported credentials with [the offline environment console](docs/ENV_CONSOLE.md). Try `node scripts/env-console --demo` first.
 2. `yarn install` then `yarn start` (or use Docker — see [docs/DOCKER_SETUP.md](docs/DOCKER_SETUP.md)).
 3. More project docs live under [`docs/`](docs/).
 
@@ -99,7 +99,7 @@ Thanks to LarryLo Retsnimle (original open-source bot tutorials), 布大獅 (cod
 
 ## 自架／部署
 
-1. 複製 `.env.copy` 為 `.env`，填入各平台 Token 與 MongoDB 設定。
+1. 首次安裝可複製 `.env.copy` 為 `.env` 並填寫 MongoDB 設定。請保留已有的 `.env`。使用[離線設定工具](docs/ENV_CONSOLE.md)管理支援的平台密鑰，可先用 `node scripts/env-console --demo` 試用。
 2. `yarn install` 後 `yarn start`（或使用 Docker，見 [docs/DOCKER_SETUP.md](docs/DOCKER_SETUP.md)）。
 3. 更多文件見 [`docs/`](docs/)。
 

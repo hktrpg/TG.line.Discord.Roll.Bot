@@ -4,9 +4,9 @@
  */
 
 const crypto = require('crypto');
-const fs = require('fs');
 const path = require('path');
 const CryptoJS = require('crypto-js');
+const { ensureDefaults } = require('./env/defaults');
 
 // ============================================
 // 自動環境變數密鑰產生
@@ -33,112 +33,27 @@ function generateSecureKey(length = 32, encoding = 'hex') {
     }
 }
 
-/**
- * 讀取或建立 .env 檔案
- * @returns {string} .env 檔案路徑
- */
-function getEnvFilePath() {
-    const projectRoot = path.resolve(__dirname, '..');
-    return path.join(projectRoot, '.env');
-}
+// Only initialise missing security keys. Importing this module must not
+// repopulate unrelated credentials deliberately removed by the Worker.
+const requiredKeys = {
+    JWT_SECRET: () => generateSecureKey(32),
+    SALT: () => generateSecureKey(16),
+    SESSION_SECRET: () => generateSecureKey(32),
+    ENCRYPTION_KEY: () => generateSecureKey(32, 'base64'),
+    API_SECRET: () => generateSecureKey(24)
+};
 
-/**
- * 讀取現有的 .env 檔案內容
- * @returns {object} 環境變數物件
- */
-function readEnvFile() {
-    const envPath = getEnvFilePath();
-    const envVars = {};
-    
-    if (fs.existsSync(envPath)) {
-        const content = fs.readFileSync(envPath, 'utf8');
-        const lines = content.split('\n');
-        
-        for (const line of lines) {
-            const trimmedLine = line.trim();
-            if (trimmedLine && !trimmedLine.startsWith('#')) {
-                const [key, ...valueParts] = trimmedLine.split('=');
-                if (key && valueParts.length > 0) {
-                    envVars[key.trim()] = valueParts.join('=').trim();
-                }
-            }
-        }
-    }
-    
-    return envVars;
-}
-
-/**
- * 寫入 .env 檔案
- * @param {object} envVars - 環境變數物件
- */
-function writeEnvFile(envVars) {
-    const envPath = getEnvFilePath();
-    let content = '# HKTRPG Environment Variables\n';
-    content += '# Generated automatically by security.js\n\n';
-    
-    // 按字母順序排列
-    const sortedKeys = Object.keys(envVars).sort();
-    
-    for (const key of sortedKeys) {
-        content += `${key}=${envVars[key]}\n`;
-    }
-    
-    fs.writeFileSync(envPath, content, 'utf8');
-    console.log(`✅ Environment variables written to: ${envPath}`);
-}
-
-/**
- * 確保必要的環境變數存在，如果不存在則自動產生
- */
 function ensureEnvironmentKeys() {
-    const envVars = readEnvFile();
-    let needsUpdate = false;
-    
-    // 定義需要檢查的環境變數及其產生規則
-    const requiredKeys = {
-        'JWT_SECRET': { length: 32, encoding: 'hex', description: 'JWT signing secret' },
-        'SALT': { length: 16, encoding: 'hex', description: 'Password hashing salt' },
-        'SESSION_SECRET': { length: 32, encoding: 'hex', description: 'Session secret' },
-        'ENCRYPTION_KEY': { length: 32, encoding: 'base64', description: 'Data encryption key' },
-        'API_SECRET': { length: 24, encoding: 'hex', description: 'API authentication secret' }
-    };
-    
-    for (const [key, config] of Object.entries(requiredKeys)) {
-        if (!envVars[key] || envVars[key].length < 16) {
-            const newKey = generateSecureKey(config.length, config.encoding);
-            envVars[key] = newKey;
-            needsUpdate = true;
-            console.log(`🔑 Generated new ${key}: ${config.description}`);
-        }
-    }
-    
-    if (needsUpdate) {
-        writeEnvFile(envVars);
-        
-        // 重新載入環境變數
-        for (const [key, value] of Object.entries(envVars)) {
-            if (!process.env[key]) {
-                process.env[key] = value;
-            }
+    const file = path.resolve(__dirname, '..', '.env');
+    ensureDefaults(file, requiredKeys, process.env, ['CRYPTO_SECRET', 'CRYPTO_SECRET_WRITE_FORMAT']);
+    for (const key of Object.keys(requiredKeys)) {
+        if (process.env[key].length < 16) {
+            console.warn(`[Security] ${key} is short. Preserved existing value. Review before rotating it.`);
         }
     }
 }
 
-// 在模組載入時自動確保環境變數
 ensureEnvironmentKeys();
-
-// 載入 .env 檔案到 process.env
-function loadEnvFile() {
-    const envVars = readEnvFile();
-    for (const [key, value] of Object.entries(envVars)) {
-        if (!process.env[key]) {
-            process.env[key] = value;
-        }
-    }
-}
-
-loadEnvFile();
 
 // ============================================
 // 密碼雜湊（使用 bcrypt）

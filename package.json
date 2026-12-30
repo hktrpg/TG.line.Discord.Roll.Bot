@@ -9,6 +9,8 @@
   },
   "main": "index.js",
   "scripts": {
+    "config:env": "node scripts/env-console",
+    "test:env-console": "node --test scripts/env-console/checks.cjs",
     "postinstall": "node -e \"if (require('node:fs').existsSync('./scripts/setup-social-video.js')) require('./scripts/setup-social-video.js').run('postinstall')\"",
     "setup:social-video": "node scripts/setup-social-video.js",
     "check:social-video": "node scripts/setup-social-video.js --check",

@@ -1,0 +1,2 @@
+env-console.sh text eol=lf
+env-console.cmd text eol=crlf

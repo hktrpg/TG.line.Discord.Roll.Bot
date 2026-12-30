@@ -341,7 +341,10 @@ function readXExtractorMedia(url, stdout, maxBytes) {
 
 function selectXMedia(parts) {
     if (parts.length === 1 && parts[0].video && !parts[0].url) return null;
-    return selectPostMedia(parts);
+    const result = selectPostMedia(parts);
+    // Keep the expected size even when a URL is missing or fails validation.
+    if (result.kind === 'incomplete') result.count = parts.length;
+    return result;
 }
 
 function xMediaParts(details, maxBytes) {

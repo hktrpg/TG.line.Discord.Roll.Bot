@@ -235,11 +235,24 @@ function subprocessEnv(directory) {
     };
 }
 
-async function recoverXMedia(post, directory, maxBytes) {
+function xAttachmentCount(media) {
+    if (media.kind === 'video') return 1;
+    return media.urls?.length ?? media.items?.length ?? media.count ?? 0;
+}
+
+function xLookupFailure(stderr) {
+    const detail = /^ERROR:\s+\[twitter\] ([^\r\n]+)/im.exec(stderr ?? '')?.[1];
+    if (!detail) return;
+    if (/HTTP Error 429/i.test(detail)) return 'X 暫時限制請求（HTTP 429），請稍後再試。';
+    if (/HTTP Error 403/i.test(detail)) return 'X 拒絕了 Bot 的請求（HTTP 403）。請確認原帖已公開，並可在未登入時查看。';
+    if (/No video could be found/i.test(detail)) return 'Bot 未能取得這則 X 貼文的附件清單，也找不到可下載的影片。請稍後再試。';
+}
+
+async function lookupXMedia(post, directory, maxBytes, preview, retry = true) {
     const { ytDlp } = getVideoExecutables();
     let output;
     try {
-        const result = await runFile(ytDlp, [
+        output = await runFile(ytDlp, [
             '--ignore-config', '--no-cache-dir', '--no-plugin-dirs', '--use-extractors', 'twitter.*',
             '--simulate', '--dump-pages', '--flat-playlist', '--no-playlist', '--no-progress',
             '--socket-timeout', '6', '--retries', '0', '--extractor-retries', '0', '--', post.url,
@@ -247,13 +260,39 @@ async function recoverXMedia(post, directory, maxBytes) {
             env: subprocessEnv(directory), cwd: directory, windowsHide: true,
             maxBuffer: 2 * MIB, timeout: 12_000, killSignal: 'SIGKILL',
         });
-        output = result.stdout;
     } catch (error) {
-        // A photo-only tweet exits with code 1. Never persist or log page dumps.
-        if (error.code !== 1 || error.killed) return null;
-        output = error.stdout;
+        // A photo-only tweet exits with code 1. Keep both streams out of logs.
+        if (error.code !== 1 && !error.killed) return null;
+        output = error;
     }
-    return readXExtractorMedia(post.url, output, maxBytes);
+    const candidate = readXExtractorMedia(post.url, output.stdout, maxBytes)
+        ?? readXExtractorMedia(post.url, output.stderr, maxBytes);
+    if (candidate) return candidate;
+    const detail = output.stderr ?? '';
+    const temporary = output.killed || /timed out|connection reset|HTTP Error 50[234]|No video could be found/i.test(detail);
+    if (retry && temporary && !/HTTP Error 4\d\d/i.test(detail)) {
+        await delay(350);
+        return lookupXMedia(post, directory, maxBytes, preview, false);
+    }
+    const message = xLookupFailure(detail);
+    if (!preview || preview.kind === 'empty') {
+        if (message) throw new VideoRequestError(message);
+        if (temporary) throw new VideoRequestError('Bot 重試後仍未能從 X 取得附件清單，今次未有傳送檔案。請稍後再試。');
+    }
+    return null;
+}
+
+async function recoverXMedia(post, directory, maxBytes, preview) {
+    const candidate = await lookupXMedia(post, directory, maxBytes, preview);
+    if (!candidate) return preview;
+    if (!preview) return candidate;
+    // A valid embed can still be a short preview. Use one ordered record for
+    // the same status, never concatenate the two or silently drop known items.
+    const difference = xAttachmentCount(candidate) - xAttachmentCount(preview);
+    if (difference > 0) return candidate;
+    if (difference === 0 && (preview.kind === 'incomplete'
+        || (preview.kind === 'images' && candidate.kind === 'album'))) return candidate;
+    return preview;
 }
 
 async function probeVideo(file, ffprobe, options) {
@@ -676,6 +715,8 @@ function videoErrorMessage(error, stage, fallback) {
         return '下載或轉檔程序超過處理時間或暫存限制而停止。請試較短、較小的影片。';
     }
     if (stage === 'download') {
+        const xMessage = xLookupFailure(error.stderr);
+        if (xMessage) return xMessage;
         const detail = /^ERROR:\s+\[(instagram|youtube)\] ([^\r\n]+)/im.exec(error.stderr ?? '');
         if (detail) {
             const messages = detail[1].toLowerCase() === 'youtube' ? youtubeFailureMessages : instagramFailureMessages;
@@ -846,8 +887,8 @@ async function handleSocialVideo({
             if (post.extractor === 'instagram.*' && /\/reel\//.test(new URL(post.url).pathname)) return null;
             throw error;
         });
-        if (post.extractor === 'twitter.*' && (!primary || primary.kind === 'empty')) {
-            primary = await recoverXMedia(post, directory, config.maxBytes) ?? primary;
+        if (post.extractor === 'twitter.*' && primary?.kind !== 'video') {
+            primary = await recoverXMedia(post, directory, config.maxBytes, primary);
         }
         if (primary?.kind === 'unavailable' && post.extractor === 'facebook.*'
             && facebookGroupPostRoute.test(new URL(post.url).pathname)) {

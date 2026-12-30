@@ -494,7 +494,7 @@ test.each([
 
 test('rejects a partial X fallback album if one photo is outside the allowed host', () => {
     const output = extractorPage([xImage, { type: 'photo', media_url_https: 'https://example.org/media/other.jpg' }]);
-    expect(readXExtractorMedia(xStatus, output, 1024)).toEqual({ kind: 'incomplete' });
+    expect(readXExtractorMedia(xStatus, output, 1024)).toEqual({ kind: 'incomplete', count: 2 });
 });
 
 test('an X preview redirect to an unapproved host is still rejected', async () => {
@@ -524,7 +524,7 @@ test('fails closed on foreign X photo URLs in the album', async () => {
         ],
     }));
     await expect(readPrimaryMedia({ url: 'https://x.com/user/status/123', extractor: 'twitter.*' }))
-        .resolves.toEqual({ kind: 'incomplete' });
+        .resolves.toEqual({ kind: 'incomplete', count: 2 });
 });
 
 test('chooses a bounded X MP4 rendition for each clip alongside the attached photo', async () => {

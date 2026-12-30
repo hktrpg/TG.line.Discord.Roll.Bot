@@ -316,6 +316,108 @@ test.each([['Telegram', -100_123], ['Discord', '456']])('%s recovers both X phot
     await expect(stat(downloadPostImages.mock.calls[0][1])).rejects.toHaveProperty('code', 'ENOENT');
 });
 
+test.each([
+    ['Telegram', -100_123, 4, 20],
+    ['Discord', '456', 1, 20],
+    ['Telegram', -100_123, 20, 4],
+    ['Discord', '456', 20, 0],
+])('%s keeps the full X gallery (case %#)', async (platform, groupId, preview, extracted) => {
+    const id = '2137959034422776174';
+    const url = 'https://x.com/gognaa/status/' + id;
+    const media = Array.from({ length: 20 }, (_, i) => ({
+        type: 'photo', media_url_https: 'https://pbs.twimg.com/media/photo-' + (i + 1) + '.jpg',
+    }));
+    const actual = jest.requireActual('../modules/chat/social-post-media');
+    readPrimaryMedia.mockImplementationOnce(actual.readPrimaryMedia);
+    downloadPostImages.mockImplementation(actual.downloadPostImages);
+    const fetcher = jest.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(Response.json({ id_str: id, mediaDetails: media.slice(0, preview) }))
+        .mockImplementation(async () => new Response(Uint8Array.from([0xFF, 0xD8, 0xFF])));
+    const result = {
+        __typename: 'Tweet', rest_id: id,
+        legacy: { id_str: id, extended_entities: { media: media.slice(0, extracted) } },
+    };
+    const stdout = extracted ? Buffer.from(JSON.stringify({ data: { tweetResult: { result } } })).toString('base64') : '';
+    execFile.mockImplementationOnce((_cmd, _args, _opts, done) => done(Object.assign(new Error('No video'), { code: 1, stdout })));
+    const request = telegram({
+        platform, groupId, text: String.raw`.video https\://x.com/gognaa/status/${id}?R5=sample&s=46` + '\u00A0', deleteCommand: jest.fn(),
+    });
+    request.sendMedia.mockImplementation(async ({ attachments }) => platform === 'Telegram'
+        ? attachments.map(() => ({ message_id: 1 })) : { attachments: attachments.map(a => ({ filename: a.name })) });
+    await handleSocialVideo(request);
+    expect(request.sendText).not.toHaveBeenCalled();
+    expect(request.sendMedia.mock.calls.map(([m]) => [m.url, m.batch?.start, m.batch?.end, m.batch?.total])).toEqual([
+        [url, 1, 10, 20], [url, 11, 20, 20],
+    ]);
+    expect(fetcher.mock.calls.slice(1).map(([link]) => link)).toEqual(media.map(item => item.media_url_https));
+    expect(request.deleteCommand).toHaveBeenCalledTimes(1);
+    expect(reserveVideoQuota).toHaveBeenCalledTimes(1);
+});
+
+test('retries a timed-out X metadata lookup once and reads the gallery even on the diagnostic stream', async () => {
+    const id = '2137959034422776174';
+    const media = Array.from({ length: 20 }, (_, i) => ({ type: 'photo', media_url_https: 'https://pbs.twimg.com/media/' + i + '.jpg' }));
+    const result = { __typename: 'Tweet', rest_id: id, legacy: { id_str: id, extended_entities: { media } } };
+    const page = Buffer.from(JSON.stringify({ data: { tweetResult: { result } } })).toString('base64');
+    const actual = jest.requireActual('../modules/chat/social-post-media');
+    readPrimaryMedia.mockImplementationOnce(actual.readPrimaryMedia);
+    downloadPostImages.mockImplementation(actual.downloadPostImages);
+    jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(null, { status: 403 }))
+        .mockImplementation(async () => new Response(Uint8Array.from([0xFF, 0xD8, 0xFF])));
+    execFile.mockImplementationOnce((_cmd, _args, _opts, done) => done(Object.assign(new Error('timeout'), { killed: true })))
+        .mockImplementationOnce((_cmd, _args, _opts, done) => done(Object.assign(new Error('No video'), {
+            code: 1, stdout: '', stderr: page + '\nERROR: [twitter] ' + id + ': No video could be found in this tweet',
+        })));
+    const request = telegram({ text: '.video https://x.com/gognaa/status/' + id });
+    await handleSocialVideo(request);
+    expect(request.sendText).not.toHaveBeenCalled();
+    expect(request.sendMedia.mock.calls.map(([m]) => m.attachments.length)).toEqual([10, 10]);
+    expect(execFile.mock.calls.map(([, args]) => args.includes('--dump-pages'))).toEqual([true, true]);
+    expect(reserveVideoQuota).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+    ['No video could be found in this tweet', /X.*附件清單.*稍後/],
+    ['Unable to download JSON metadata: HTTP Error 429', /X.*429.*稍後/],
+    ['Unable to download JSON metadata: HTTP Error 403', /X.*403.*公開/],
+    ['Unable to download JSON metadata: timed out', /重試後.*X.*附件清單.*稍後/],
+])('explains an X failure without leaking page data or charging quota (%s)', async (detail, expected) => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    execFile.mockImplementation((_cmd, args, _opts, done) => done(Object.assign(new Error('Download failed'), {
+        code: 1, stdout: args.includes('--dump-pages') ? 'PRIVATE_PAGE_DATA' : '', stderr: 'ERROR: [twitter] 123: ' + detail,
+    })));
+    const request = telegram({ text: '.video https://x.com/gognaa/status/123', deleteCommand: jest.fn() });
+    await handleSocialVideo(request);
+    expect(request.sendText).toHaveBeenCalledWith(expect.stringMatching(expected));
+    expect(request.sendMedia).not.toHaveBeenCalled();
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('PRIVATE_PAGE_DATA');
+    expect(request.deleteCommand).not.toHaveBeenCalled();
+    expect(refund).toHaveBeenCalledTimes(1);
+    expect(execFile).toHaveBeenCalledTimes(detail.includes('HTTP Error') ? 1 : 2);
+});
+
+test.each([true, false])('never sends a short X gallery when the longer record is incomplete (preview longer: %s)', async previewLonger => {
+    const photo = { type: 'photo', media_url_https: 'https://pbs.twimg.com/media/first.jpg' };
+    const longer = [photo, { type: 'photo', media_url_https: 'https://example.org/media/invalid.jpg' }];
+    const result = {
+        __typename: 'Tweet', rest_id: '123',
+        legacy: { id_str: '123', extended_entities: { media: previewLonger ? [photo] : longer } },
+    };
+    const stdout = Buffer.from(JSON.stringify({ data: { tweetResult: { result } } })).toString('base64');
+    execFile.mockImplementationOnce((_cmd, _args, _opts, done) => done(null, { stdout }));
+    readPrimaryMedia.mockImplementationOnce(jest.requireActual('../modules/chat/social-post-media').readPrimaryMedia);
+    jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
+        id_str: '123', mediaDetails: previewLonger ? longer : [photo],
+    }));
+    const request = telegram({ text: '.video https://x.com/user/status/123', deleteCommand: jest.fn() });
+    await handleSocialVideo(request);
+    expect(request.sendText).toHaveBeenCalledWith(expect.stringContaining('完整'));
+    expect(downloadPostImages).not.toHaveBeenCalled();
+    expect(request.sendMedia).not.toHaveBeenCalled();
+    expect(request.deleteCommand).not.toHaveBeenCalled();
+    expect(refund).toHaveBeenCalledTimes(1);
+});
+
 test.each([['Telegram', -100_123], ['Discord', '456']])('album review: %s recovers every X photo and video even when the preview is empty', async (platform, groupId) => {
     const photo = n => ({ type: 'photo', media_url_https: 'https://pbs.twimg.com/media/' + n + '.jpg' });
     const movie = n => ({ type: 'video', video_info: { variants: [

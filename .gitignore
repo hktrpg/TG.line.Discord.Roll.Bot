@@ -62,6 +62,8 @@ export/*
 .yarn-integrity
 
 # dotenv environment variables file
+.hktrpg-env-*.tmp
+*.hktrpg.lock
 .env
 
 # next.js build output
